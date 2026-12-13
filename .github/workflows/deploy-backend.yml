@@ -7,6 +7,9 @@ on:
       - main
     paths:
       - "backend/**"
+      - "frontend/**"
+      - ".github/workflows/checks.yml"
+      - ".github/scripts/**"
       - ".github/workflows/deploy-backend.yml"
 
   workflow_dispatch:
@@ -19,11 +22,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  configuration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate production URLs
+        env:
+          PRODUCTION_API_URL: ${{ vars.PRODUCTION_API_URL }}
+          PRODUCTION_FRONTEND_ORIGIN: ${{ vars.PRODUCTION_FRONTEND_ORIGIN }}
+        run: node .github/scripts/validate-production-urls.cjs
+
+  checks:
+    needs: configuration
+    uses: ./.github/workflows/checks.yml
+    with:
+      public_api_url: ${{ vars.PRODUCTION_API_URL }}
+
   deploy:
+    needs: checks
     name: Deploy TikTok to DigitalOcean
     runs-on: ubuntu-latest
 
     steps:
+      - uses: actions/checkout@v4
+
       - name: Configure SSH
         env:
           SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_KEY }}
@@ -43,18 +65,27 @@ jobs:
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
+          PUBLIC_API_URL: ${{ vars.PRODUCTION_API_URL }}
+          FRONTEND_ORIGIN: ${{ vars.PRODUCTION_FRONTEND_ORIGIN }}
         run: |
           ssh -i ~/.ssh/tiktok_ci \
             -o IdentitiesOnly=yes \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
-            "$VPS_USER@$VPS_HOST" 'bash -se' <<'REMOTE'
+            "$VPS_USER@$VPS_HOST" bash -se -- "$GITHUB_SHA" "$PUBLIC_API_URL" "$FRONTEND_ORIGIN" <<'REMOTE'
           set -euo pipefail
+          expected_sha="$1"
+          public_api_url="$2"
+          frontend_origin="$3"
 
           cd /home/jeff/apps/Tiktok-Analytic
 
           echo "Pulling latest code..."
           git pull --ff-only origin main
+          if [ "$(git rev-parse HEAD)" != "$expected_sha" ]; then
+            echo "Deployment revision changed; rerun checks for the current main revision."
+            exit 1
+          fi
 
           cd backend
 
@@ -64,8 +95,11 @@ jobs:
           echo "Building TypeScript..."
           npm run build
 
+          echo "Checking production configuration and migration checksums before restart..."
+          EXPECTED_PUBLIC_API_URL="$public_api_url" EXPECTED_FRONTEND_ORIGIN="$frontend_origin" node dist/productionPreflight.js
+
           echo "Restarting TikTok Backend..."
-          pm2 restart tiktok-analytics
+          pm2 restart ecosystem.config.cjs --only tiktok-analytics --update-env
 
           echo "Waiting for Backend..."
           ready=0
@@ -90,5 +124,6 @@ jobs:
             exit 1
           fi
 
+          pm2 save
           echo "Deployment Success!"
           REMOTE
