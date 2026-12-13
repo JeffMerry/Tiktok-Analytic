@@ -15,7 +15,6 @@ export interface ProfileCardProps {
   videoCount?: number;
   selectedPeriod?: string;
   onPeriodChange?: (period: string) => void;
-  lastUpdated?: Date | null;
   isRefreshing?: boolean;
   refreshSuccess?: boolean;
   onRefresh?: () => void;
@@ -31,7 +30,6 @@ export function ProfileCard({
   videoCount = 142,
   selectedPeriod = "30d",
   onPeriodChange,
-  lastUpdated,
   isRefreshing = false,
   refreshSuccess = false,
   onRefresh,
@@ -136,19 +134,6 @@ export function ProfileCard({
             <Calendar className="w-3.5 h-3.5" />
           </button>
         </div>
-
-        {/* Live Status Badge */}
-        {lastUpdated && (
-          <div className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-emerald-400">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-            </span>
-            <span>
-              ล่าสุด {lastUpdated.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })} น.
-            </span>
-          </div>
-        )}
 
         {/* Refresh Button */}
         {onRefresh && (

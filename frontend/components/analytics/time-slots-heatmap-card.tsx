@@ -44,56 +44,7 @@ export function TimeSlotsHeatmapCard({ data }: TimeSlotsHeatmapCardProps) {
     count: number;
   } | null>(null);
 
-  // Demo fallback rows if DB matrix is empty
-  const rows: HeatmapDayRow[] = useMemo(() => {
-    if (data && data.length > 0 && data.some((r) => r.hours.some((h) => h.views > 0))) {
-      return data;
-    }
-
-    const days = [
-      { name: "จันทร์", date: "23 มิ.ย." },
-      { name: "อังคาร", date: "24 มิ.ย." },
-      { name: "พุธ", date: "25 มิ.ย." },
-      { name: "พฤหัสบดี", date: "26 มิ.ย." },
-      { name: "ศุกร์", date: "27 มิ.ย." },
-      { name: "เสาร์", date: "28 มิ.ย." },
-      { name: "อาทิตย์", date: "29 มิ.ย." },
-    ];
-
-    // Heatmap curve distribution with peak evening hours (17:00 - 21:00)
-    return days.map((d, dIdx) => {
-      const dayFactor = [0.8, 0.75, 1.0, 0.9, 0.85, 0.7, 0.6][dIdx];
-      const hours = Array.from({ length: 24 }, (_, h) => {
-        let hourBase = 0.05;
-        if (h >= 7 && h <= 11) hourBase = 0.35;
-        else if (h >= 12 && h <= 16) hourBase = 0.55;
-        else if (h >= 17 && h <= 21) hourBase = 0.95;
-        else if (h >= 22) hourBase = 0.4;
-
-        const noise = ((h * 7 + dIdx * 13) % 15) / 100;
-        const intensity = Math.min(Math.max(Number((hourBase * dayFactor + noise).toFixed(2)), 0), 1);
-        const views = Math.round(intensity * 15_000_000);
-
-        return {
-          hour: h,
-          label: `${h.toString().padStart(2, "0")}:00`,
-          views,
-          engagement: Number((4.5 + intensity * 4).toFixed(1)),
-          videoCount: 5,
-          intensity,
-        };
-      });
-
-      return {
-        dayIndex: dIdx,
-        dayName: d.name,
-        dayNameTH: `วัน${d.name}`,
-        dayShortTH: d.name,
-        dateLabel: d.date,
-        hours,
-      };
-    });
-  }, [data]);
+  const rows: HeatmapDayRow[] = useMemo(() => data ?? [], [data]);
 
   return (
     <div className="w-full bg-[#10131a] border border-zinc-800/80 rounded-2xl p-5 sm:p-6 text-zinc-100 shadow-xl overflow-hidden flex flex-col justify-between">

@@ -19,83 +19,6 @@ export interface TopVideoItem {
     shares: string;
     engagementRate: string;
 }
-const MOCK_TOP_VIDEOS: TopVideoItem[] = [
-  {
-    id: "1",
-    rank: 1,
-    title: "5 เทคนิคถ่ายคลิปด้วยมือถือ ให้ดูโปรขึ้น 10 เท่า",
-    thumbnail: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&h=350&q=80",
-    duration: "01:23",
-    date: "Jun 18, 2025",
-    postedTime: "2:15 PM",
-    views: 5210000,
-    viewsFormatted: "5.21M",
-    likes: "312.4K",
-    comments: "12.6K",
-    shares: "28.4K",
-    engagementRate: "6.78%",
-  },
-  {
-    id: "2",
-    rank: 2,
-    title: "POV: เช้าวันหยุดที่โคตรดี",
-    thumbnail: "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=200&h=350&q=80",
-    duration: "00:58",
-    date: "Jun 14, 2025",
-    postedTime: "9:40 AM",
-    views: 4320000,
-    viewsFormatted: "4.32M",
-    likes: "245.6K",
-    comments: "9.8K",
-    shares: "19.7K",
-    engagementRate: "6.36%",
-  },
-  {
-    id: "3",
-    rank: 3,
-    title: "เมนูง่ายๆ อร่อยเหมือนร้านดัง",
-    thumbnail: "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=200&h=350&q=80",
-    duration: "01:07",
-    date: "Jun 11, 2025",
-    postedTime: "6:22 PM",
-    views: 3890000,
-    viewsFormatted: "3.89M",
-    likes: "198.3K",
-    comments: "7.2K",
-    shares: "14.1K",
-    engagementRate: "5.70%",
-  },
-  {
-    id: "4",
-    rank: 4,
-    title: "ไอเดียแต่งห้องนอน มินิมอล แต่น่าอยู่",
-    thumbnail: "https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=200&h=350&q=80",
-    duration: "01:35",
-    date: "Jun 8, 2025",
-    postedTime: "11:05 AM",
-    views: 3210000,
-    viewsFormatted: "3.21M",
-    likes: "176.8K",
-    comments: "6.1K",
-    shares: "11.3K",
-    engagementRate: "5.32%",
-  },
-  {
-    id: "5",
-    rank: 5,
-    title: "ชีวิตตอนกลางคืนที่ไม่ค่อยมีใครรู้",
-    thumbnail: "https://images.unsplash.com/photo-1519501025264-65ba15a82390?auto=format&fit=crop&w=200&h=350&q=80",
-    duration: "00:46",
-    date: "Jun 6, 2025",
-    postedTime: "8:30 PM",
-    views: 2760000,
-    viewsFormatted: "2.76M",
-    likes: "152.9K",
-    comments: "5.3K",
-    shares: "9.2K",
-    engagementRate: "5.17%",
-  },
-];
 interface TopVideosCardProps {
   videos?: TopVideoItem[];
   viewAllHref?: string;
@@ -103,7 +26,7 @@ interface TopVideosCardProps {
 }
 
 export function TopVideosCard({
-  videos = MOCK_TOP_VIDEOS,
+  videos = [],
   viewAllHref = "/videos",
   onViewAll,
 }: TopVideosCardProps) {
@@ -120,10 +43,10 @@ export function TopVideosCard({
           </div>
           <div>
             <h3 className="text-base font-semibold text-white tracking-wide">
-              Top 5 videos by views
+              วิดีโอเรียงตามยอดวิวสะสม
             </h3>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Your best-performing content in the selected period.
+              สถิติล่าสุดของคลิปที่ติดตามในระบบ · เวลาโพสต์เป็นเวลาไทย
             </p>
           </div>
         </div>
@@ -160,6 +83,9 @@ export function TopVideosCard({
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-800/40 text-[11px]">
+            {videos.length === 0 && (
+              <tr><td colSpan={7} className="py-8 text-center text-sm text-zinc-400">ยังไม่มีข้อมูลวิดีโอ</td></tr>
+            )}
             {videos.map((video) => {
               const viewPercentage = Math.min(
                 100,
@@ -179,6 +105,8 @@ export function TopVideosCard({
                     <div className="flex items-center gap-2.5">
                       {/* Vertical Thumbnail - Perfect Compact Fit */}
                       <div className="relative w-9 h-13 sm:w-10 sm:h-14 rounded-md overflow-hidden shrink-0 bg-zinc-900 border border-zinc-800 shadow-xs group-hover:border-zinc-700 transition-colors">
+                        {/* TikTok cover URLs are remote and can expire; use the existing browser fallback. */}
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
                           src={video.thumbnail}
                           alt={video.title}

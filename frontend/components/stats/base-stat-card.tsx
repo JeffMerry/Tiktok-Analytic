@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 export interface BaseStatCardProps {
   title: string;
   value: string | number;
-  change?: number;
+  change?: number | null;
   comparisonText?: string;
   fromValueText?: string;
   sparklineData?: number[];
@@ -26,20 +26,12 @@ function formatNumber(num: number): string {
 function MiniSparkline({
   data,
   color = "#38bdf8",
-  isPositive = true,
 }: {
   data?: number[];
   color?: string;
-  isPositive?: boolean;
 }) {
-  const points =
-    data && data.length > 0
-      ? data.length === 1
-        ? [data[0] * 0.98, data[0]]
-        : data
-      : isPositive
-      ? [10, 14, 18, 22, 28, 35, 42]
-      : [42, 36, 30, 26, 20, 15, 10];
+  const points = data ?? [];
+  if (points.length < 2) return null;
 
   const width = 110;
   const height = 38;
@@ -110,7 +102,7 @@ function MiniSparkline({
 export function BaseStatCard({
   title,
   value,
-  change = 0,
+  change = null,
   comparisonText,
   fromValueText,
   sparklineData,
@@ -121,7 +113,7 @@ export function BaseStatCard({
   className,
 }: BaseStatCardProps) {
   const formattedValue = typeof value === "number" ? formatNumber(value) : String(value);
-  const isPositive = change >= 0;
+  const isPositive = change !== null && change >= 0;
 
   // Dynamic font sizing based on character count so big numbers never truncate
   const charCount = formattedValue.length;
@@ -171,15 +163,15 @@ export function BaseStatCard({
             <span
               className={cn(
                 "inline-flex items-center text-xs sm:text-sm font-bold whitespace-nowrap",
-                isPositive ? "text-emerald-400" : "text-rose-400"
+                change === null ? "text-zinc-500" : isPositive ? "text-emerald-400" : "text-rose-400"
               )}
             >
-              {isPositive ? (
+              {change === null ? null : isPositive ? (
                 <ArrowUp className="w-3.5 h-3.5 mr-0.5 stroke-[2.5]" />
               ) : (
                 <ArrowDown className="w-3.5 h-3.5 mr-0.5 stroke-[2.5]" />
               )}
-              {isPositive ? `+${change}%` : `${change}%`}
+              {change === null ? "ข้อมูลย้อนหลังไม่เพียงพอ" : isPositive ? `+${change}%` : `${change}%`}
             </span>
           </div>
         </div>
@@ -188,7 +180,6 @@ export function BaseStatCard({
         <MiniSparkline
           data={sparklineData}
           color={sparklineColor}
-          isPositive={isPositive}
         />
       </div>
 

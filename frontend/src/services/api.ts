@@ -43,6 +43,7 @@ export interface ChannelAnalyticsResponse {
 export interface VideoItem {
   tiktok_video_id: string;
   caption: string;
+  cover_url: string;
   duration: number;
   views_count: number;
   likes_count: number;

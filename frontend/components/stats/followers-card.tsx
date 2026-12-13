@@ -6,13 +6,13 @@ import { BaseStatCard } from "./base-stat-card";
 
 export function FollowersCard({
   followers,
-  change = 0,
+  change = null,
   comparisonText,
   fromValueText,
   sparklineData,
 }: {
   followers: number;
-  change?: number;
+  change?: number | null;
   comparisonText?: string;
   fromValueText?: string;
   sparklineData?: number[];

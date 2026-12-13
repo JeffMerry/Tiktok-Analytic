@@ -6,13 +6,13 @@ import { BaseStatCard } from "./base-stat-card";
 
 export function LikesCard({
   likes,
-  change = 0,
+  change = null,
   comparisonText,
   fromValueText,
   sparklineData,
 }: {
   likes: number;
-  change?: number;
+  change?: number | null;
   comparisonText?: string;
   fromValueText?: string;
   sparklineData?: number[];

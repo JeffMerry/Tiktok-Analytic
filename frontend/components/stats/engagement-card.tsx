@@ -6,13 +6,13 @@ import { BaseStatCard } from "./base-stat-card";
 
 export function EngagementCard({
   rate,
-  change = 0,
+  change = null,
   comparisonText,
   fromValueText,
   sparklineData,
 }: {
   rate: number;
-  change?: number;
+  change?: number | null;
   comparisonText?: string;
   fromValueText?: string;
   sparklineData?: number[];

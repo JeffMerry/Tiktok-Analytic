@@ -6,6 +6,7 @@ import { Sidebar } from "@/components/sidebar";
 import { Topbar } from "@/components/topbar";
 import { TopVideosCard, TopVideoItem } from "@/components/stats/top-videos-card";
 import { ArrowLeft, Video, Loader2, CheckCircle2 } from "lucide-react";
+import type { VideoItem } from "@/src/services/api";
 import { API_BASE_URL } from "@/lib/config";
 
 function formatNumber(num: number): string {
@@ -14,7 +15,7 @@ function formatNumber(num: number): string {
   return num.toString();
 }
 
-function mapApiVideoToTopVideo(video: any, rank: number): TopVideoItem {
+function mapApiVideoToTopVideo(video: VideoItem, rank: number): TopVideoItem {
   const views = Number(video.views_count || 0);
   const likes = Number(video.likes_count || 0);
   const comments = Number(video.comments_count || 0);
@@ -23,11 +24,13 @@ function mapApiVideoToTopVideo(video: any, rank: number): TopVideoItem {
 
   const postedDate = video.posted_at ? new Date(video.posted_at) : new Date();
   const dateFormatted = postedDate.toLocaleDateString("en-US", {
+    timeZone: "Asia/Bangkok",
     month: "short",
     day: "numeric",
     year: "numeric",
   });
   const timeFormatted = postedDate.toLocaleTimeString("en-US", {
+    timeZone: "Asia/Bangkok",
     hour: "numeric",
     minute: "2-digit",
     hour12: true,
@@ -85,8 +88,8 @@ export default function VideosPage() {
 
       const result = await res.json();
       if (result.data && Array.isArray(result.data)) {
-        const currentCount = isInitial ? 0 : videos.length;
-        const newMapped: TopVideoItem[] = result.data.map((item: any, idx: number) =>
+        const currentCount = (pageNum - 1) * 20;
+        const newMapped: TopVideoItem[] = result.data.map((item: VideoItem, idx: number) =>
           mapApiVideoToTopVideo(item, currentCount + idx + 1)
         );
 
@@ -103,18 +106,20 @@ export default function VideosPage() {
           setHasMore(newMapped.length === 20);
         }
       }
-    } catch (err: any) {
-      setError(err.message || "เกิดข้อผิดพลาดในการเชื่อมต่อกับ API");
+    } catch (err: unknown) {
+      setError((err instanceof Error ? err.message : "") || "เกิดข้อผิดพลาดในการเชื่อมต่อกับ API");
     } finally {
       setLoading(false);
       setLoadingMore(false);
     }
-  }, [videos.length]);
+  }, []);
 
   // Initial Fetch (Page 1)
   useEffect(() => {
-    fetchVideosPage(1, true);
-  }, []);
+    let cancelled = false;
+    queueMicrotask(() => { if (!cancelled) void fetchVideosPage(1, true); });
+    return () => { cancelled = true; };
+  }, [fetchVideosPage]);
 
   // Infinite Scroll IntersectionObserver
   useEffect(() => {

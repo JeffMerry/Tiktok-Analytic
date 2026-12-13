@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -31,12 +31,8 @@ export const navItems = [
 export function Sidebar() {
   const pathname = usePathname();
   const [isCollapsed, setIsCollapsed] = useState(true);
-  const [isMobileOpen, setIsMobileOpen] = useState(false);
-
-  // Close mobile drawer on route change
-  useEffect(() => {
-    setIsMobileOpen(false);
-  }, [pathname]);
+  const [mobilePath, setMobilePath] = useState<string | null>(null);
+  const isMobileOpen = mobilePath === pathname;
 
   return (
     <>
@@ -153,7 +149,7 @@ export function Sidebar() {
           
           {/* Mobile More Button (เปิด Drawer เมนูเต็ม) */}
           <button
-            onClick={() => setIsMobileOpen(true)}
+            onClick={() => setMobilePath(pathname)}
             className="flex flex-col items-center gap-1 py-1 px-3 rounded-xl text-[11px] font-semibold text-zinc-400 hover:text-zinc-200 cursor-pointer"
           >
             <Menu className="h-5 w-5" />
@@ -168,7 +164,7 @@ export function Sidebar() {
           {/* Backdrop */}
           <div
             className="fixed inset-0 bg-black/70 backdrop-blur-sm animate-in fade-in"
-            onClick={() => setIsMobileOpen(false)}
+            onClick={() => setMobilePath(null)}
           />
 
           {/* Drawer Content */}
@@ -185,7 +181,7 @@ export function Sidebar() {
                   </span>
                 </Link>
                 <button
-                  onClick={() => setIsMobileOpen(false)}
+                  onClick={() => setMobilePath(null)}
                   className="h-8 w-8 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-400 hover:text-white"
                 >
                   <X className="w-4 h-4" />
@@ -201,7 +197,7 @@ export function Sidebar() {
                     <Link
                       key={item.label}
                       href={item.href}
-                      onClick={() => setIsMobileOpen(false)}
+                      onClick={() => setMobilePath(null)}
                       className={cn(
                         "flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all",
                         isActive

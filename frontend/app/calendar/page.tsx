@@ -12,13 +12,11 @@ import {
   Play,
   Heart,
   MessageCircle,
-  Share2,
   ExternalLink,
   Sparkles,
   Clock,
   Loader2,
   Video,
-  Eye,
   ArrowUpRight,
 } from "lucide-react";
 import { getCalendarData, CalendarVideoItem, YearMonthStat } from "@/src/services/api";
@@ -51,11 +49,16 @@ function formatNumber(num: number): string {
   return num.toLocaleString();
 }
 
+function bangkokToday() {
+  const [year, month, day] = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()).split("-").map(Number);
+  return { year, month, day };
+}
+
 export default function CalendarPage() {
   const [viewMode, setViewMode] = useState<"Year" | "Month" | "Week">("Month");
-  const [selectedDay, setSelectedDay] = useState<number>(new Date().getDate());
-  const [activeYear, setActiveYear] = useState(new Date().getFullYear());
-  const [activeMonthIndex, setActiveMonthIndex] = useState(new Date().getMonth());
+  const [selectedDay, setSelectedDay] = useState<number>(bangkokToday().day);
+  const [activeYear, setActiveYear] = useState(bangkokToday().year);
+  const [activeMonthIndex, setActiveMonthIndex] = useState((bangkokToday().month - 1));
 
   // Data states
   const [videos, setVideos] = useState<CalendarVideoItem[]>([]);
@@ -88,9 +91,7 @@ export default function CalendarPage() {
             setYearMonthlyStats(res.data.yearMonthlyStats);
           }
           // If in month view and current selectedDay has no videos but others do, default smoothly
-          if (vids.length > 0 && !vids.some((v) => v.post_day === selectedDay)) {
-            setSelectedDay(vids[0].post_day);
-          }
+          setSelectedDay(previous => vids.length > 0 && !vids.some(v => v.post_day === previous) ? vids[0].post_day : previous);
         }
       } catch (err) {
         console.error("Failed to load calendar data:", err);
@@ -225,10 +226,10 @@ export default function CalendarPage() {
 
                 <button
                   onClick={() => {
-                    const now = new Date();
-                    setActiveYear(now.getFullYear());
-                    setActiveMonthIndex(now.getMonth());
-                    setSelectedDay(now.getDate());
+                    const now = bangkokToday();
+                    setActiveYear(now.year);
+                    setActiveMonthIndex(now.month - 1);
+                    setSelectedDay(now.day);
                   }}
                   className="px-3.5 py-1.5 rounded-lg bg-zinc-900/90 border border-zinc-800 hover:border-zinc-700 text-xs font-semibold text-zinc-300 hover:text-white transition-all"
                 >

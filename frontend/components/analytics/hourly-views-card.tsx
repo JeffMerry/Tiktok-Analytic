@@ -36,29 +36,7 @@ function formatCompact(num: number): string {
 export function HourlyViewsCard({ data }: HourlyViewsCardProps) {
   const [metricTab, setMetricTab] = useState<"views" | "engagement">("views");
 
-  // Fallback demo hourly distribution
-  const chartData = useMemo(() => {
-    if (data && data.length > 0 && data.some((h) => h.avgViews > 0)) {
-      return data.map((d) => ({
-        ...d,
-        displayLabel: d.hour.toString().padStart(2, "0"),
-      }));
-    }
-    // Realistic creator hourly distribution with peak around 19:00 - 21:00
-    const demoPattern = [
-      5.2, 4.8, 3.9, 3.1, 2.5, 3.0, 4.0, 5.0, 5.8, 7.1, 8.2, 7.5,
-      7.0, 7.9, 9.8, 10.5, 11.2, 12.8, 13.9, 15.6, 18.7, 16.4, 14.8, 13.0,
-    ];
-    return Array.from({ length: 24 }, (_, h) => ({
-      hour: h,
-      label: `${h.toString().padStart(2, "0")}:00`,
-      displayLabel: h.toString().padStart(2, "0"),
-      videoCount: 8,
-      avgViews: Math.round(demoPattern[h] * 1_000_000),
-      avgLikes: Math.round(demoPattern[h] * 80_000),
-      avgEngagement: Number((4.5 + (demoPattern[h] / 18.7) * 4).toFixed(2)),
-    }));
-  }, [data]);
+  const chartData = useMemo(() => (data ?? []).map(d => ({ ...d, displayLabel: d.hour.toString().padStart(2, "0") })), [data]);
 
   const activeKey = metricTab === "views" ? "avgViews" : "avgEngagement";
 

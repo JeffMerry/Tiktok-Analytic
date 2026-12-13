@@ -35,39 +35,25 @@ function formatCompact(num: number): string {
   return num.toLocaleString();
 }
 
-function CustomBarLabel(props: any) {
+function CustomBarLabel(props: { x?: number | string; y?: number | string; width?: number | string; value?: number | string }) {
   const { x, y, width, value } = props;
-  if (!value || value <= 0) return null;
+  if (value === undefined || Number(value) <= 0) return null;
   return (
     <text
-      x={x + width / 2}
-      y={y - 8}
+      x={Number(x ?? 0) + Number(width ?? 0) / 2}
+      y={Number(y ?? 0) - 8}
       fill="#e2e8f0"
       textAnchor="middle"
       fontSize={11}
       fontWeight="bold"
     >
-      {formatCompact(value)}
+      {formatCompact(Number(value))}
     </text>
   );
 }
 
 export function DailyViewsCard({ data }: DailyViewsCardProps) {
-  // Default demo days if data is empty
-  const chartData = useMemo(() => {
-    if (data && data.length > 0 && data.some((d) => d.avgViews > 0)) {
-      return data;
-    }
-    return [
-      { dayShortTH: "จันทร์", avgViews: 15200000, avgEngagement: 7.2, videoCount: 22 },
-      { dayShortTH: "อังคาร", avgViews: 13800000, avgEngagement: 6.8, videoCount: 18 },
-      { dayShortTH: "พุธ", avgViews: 16700000, avgEngagement: 8.5, videoCount: 25 },
-      { dayShortTH: "พฤหัสบดี", avgViews: 14900000, avgEngagement: 7.1, videoCount: 20 },
-      { dayShortTH: "ศุกร์", avgViews: 12600000, avgEngagement: 6.4, videoCount: 19 },
-      { dayShortTH: "เสาร์", avgViews: 11300000, avgEngagement: 5.9, videoCount: 15 },
-      { dayShortTH: "อาทิตย์", avgViews: 9800000, avgEngagement: 5.2, videoCount: 14 },
-    ];
-  }, [data]);
+  const chartData = useMemo(() => data ?? [], [data]);
 
   const maxViewVal = useMemo(
     () => Math.max(...chartData.map((d) => d.avgViews), 1),

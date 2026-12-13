@@ -1,10 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import Link from "next/link";
 import { Sidebar } from "@/components/sidebar";
 import { Topbar } from "@/components/topbar";
-import { ArrowLeft, BarChart3, Sparkles } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { DailyViewsCard, DayStatItem } from "@/components/analytics/daily-views-card";
 import { HourlyViewsCard, HourStatItem } from "@/components/analytics/hourly-views-card";
 import { TimeSlotsHeatmapCard, HeatmapDayRow } from "@/components/analytics/time-slots-heatmap-card";
@@ -16,7 +15,8 @@ interface AnalyticsResponseData {
     bestHour: string;
     avgViews: number;
     avgEngagement: number;
-  };
+    videoCount: number;
+  } | null;
   byDay: DayStatItem[];
   byHour: HourStatItem[];
   heatmap?: HeatmapDayRow[];
@@ -44,8 +44,8 @@ export default function AnalyticsPage() {
         } else {
           throw new Error(json.message || "ไม่พบข้อมูลสถิติ");
         }
-      } catch (err: any) {
-        setError(err.message || "เกิดข้อผิดพลาดในการโหลดข้อมูล");
+      } catch (err: unknown) {
+        setError((err instanceof Error ? err.message : "") || "เกิดข้อผิดพลาดในการโหลดข้อมูล");
       } finally {
         setLoading(false);
       }
@@ -86,7 +86,7 @@ export default function AnalyticsPage() {
                     <span>ช่วงเวลาโพสต์ที่ยอดวิวเฉลี่ยสูงสุด</span>
                   </div>
                   <div className="text-base sm:text-lg font-bold text-white tracking-tight mt-0.5">
-                    {data.recommendation.bestDay} ช่วง {data.recommendation.bestHour} น.
+                    {data.recommendation.bestDay} ช่วง {data.recommendation.bestHour} น. (เวลาไทย) · {data.recommendation.videoCount} คลิป
                   </div>
                 </div>
               </div>

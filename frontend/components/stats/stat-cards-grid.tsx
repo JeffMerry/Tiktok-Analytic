@@ -27,14 +27,14 @@ export interface ChannelOverviewData {
     totalShares?: number;
     totalVideosTracked?: number;
     avgEngagementRate: number;
-    followersChange?: number;
-    viewsChange?: number;
-    likesChange?: number;
-    engagementChange?: number;
+    followersChange?: number | null;
+    viewsChange?: number | null;
+    likesChange?: number | null;
+    engagementChange?: number | null;
     comparisonText?: string;
     followersSparkline?: number[];
     likesSparkline?: number[];
-    viewsSparkline?: number[];
+    viewsSparkline?: (number | null)[];
     engagementSparkline?: number[];
   };
 }
@@ -43,7 +43,6 @@ interface StatCardsGridProps {
   data: ChannelOverviewData;
   selectedPeriod?: string;
   onPeriodChange?: (period: string) => void;
-  lastUpdated?: Date | null;
   isRefreshing?: boolean;
   refreshSuccess?: boolean;
   onRefresh?: () => void;
@@ -53,7 +52,6 @@ export function StatCardsGrid({
   data,
   selectedPeriod,
   onPeriodChange,
-  lastUpdated,
   isRefreshing,
   refreshSuccess,
   onRefresh,
@@ -67,14 +65,13 @@ export function StatCardsGrid({
         displayName={profile.displayName}
         username={profile.username}
         avatarUrl={profile.avatarUrl}
-        isVerified={profile.isVerified ?? true}
+        isVerified={profile.isVerified ?? false}
         category={profile.category}
         tags={profile.tags}
         profileUrl={profile.profileUrl}
         videoCount={profile.videoCount}
         selectedPeriod={selectedPeriod}
         onPeriodChange={onPeriodChange}
-        lastUpdated={lastUpdated}
         isRefreshing={isRefreshing}
         refreshSuccess={refreshSuccess}
         onRefresh={onRefresh}
@@ -84,27 +81,28 @@ export function StatCardsGrid({
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <FollowersCard
           followers={profile.followers}
-          change={metrics.followersChange ?? 0}
+          change={metrics.followersChange ?? null}
           comparisonText={metrics.comparisonText ?? "ยอดสะสมปัจจุบัน"}
           sparklineData={metrics.followersSparkline}
         />
         <ViewsCard
           totalViews={metrics.totalViews}
           avgViews={metrics.avgViewsPerVideo}
-          change={metrics.viewsChange ?? 0}
+          change={metrics.viewsChange ?? null}
           comparisonText={metrics.comparisonText ?? "ยอดสะสมปัจจุบัน"}
-          sparklineData={metrics.viewsSparkline}
+          sparklineData={metrics.viewsSparkline?.every(value => value !== null) ? metrics.viewsSparkline as number[] : []}
         />
         <LikesCard
-          likes={profile.likes || metrics.totalLikes}
-          change={metrics.likesChange ?? 0}
+          likes={profile.likes}
+          change={metrics.likesChange ?? null}
           comparisonText={metrics.comparisonText ?? "ยอดสะสมปัจจุบัน"}
           sparklineData={metrics.likesSparkline}
         />
         <EngagementCard
           rate={metrics.avgEngagementRate}
-          change={metrics.engagementChange ?? 0}
-          comparisonText={metrics.comparisonText ?? "ยอดสะสมปัจจุบัน"}
+          change={metrics.engagementChange ?? null}
+          comparisonText={"ER เฉลี่ยจากสถิติล่าสุดของคลิปที่ติดตาม"}
+          fromValueText={"ER เฉลี่ยจากสถิติล่าสุดของคลิปที่ติดตาม"}
           sparklineData={metrics.engagementSparkline}
         />
       </div>

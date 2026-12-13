@@ -6,14 +6,14 @@ import { BaseStatCard } from "./base-stat-card";
 
 export function ViewsCard({
   totalViews,
-  change = 0,
+  change = null,
   comparisonText,
   fromValueText,
   sparklineData,
 }: {
   totalViews: number;
   avgViews?: number;
-  change?: number;
+  change?: number | null;
   comparisonText?: string;
   fromValueText?: string;
   sparklineData?: number[];
