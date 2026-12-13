@@ -1,299 +1,88 @@
-import axios from 'axios';
-import db from '../config/db';
+import axios, { AxiosInstance } from 'axios';
 import dotenv from 'dotenv';
+import { normalizeUsername } from './syncConfig';
+import { SyncError, TikTokProvider, TikTokUserInfo, VideoPage, VideoSnapshot } from './syncTypes';
 
-dotenv.config();
+dotenv.config({ quiet: true });
 
-export interface TikTokUserInfo {
-  username: string;
-  displayName: string;
-  avatarUrl: string;
-  isVerified: boolean;
-  followers: number;
-  likes: number;
-  videoCount: number;
+function object(value: unknown): Record<string, unknown> {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new SyncError('INVALID_UPSTREAM_DATA', 'รูปแบบข้อมูลจาก TikTok ไม่ถูกต้อง');
+    return value as Record<string, unknown>;
+}
+const first = (...values: unknown[]) => values.find(value => value !== undefined && value !== null);
+function count(value: unknown): number {
+    const parsed = typeof value === 'number' || typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+    if (!Number.isSafeInteger(parsed) || parsed < 0) throw new SyncError('INVALID_UPSTREAM_DATA', 'สถิติจาก TikTok ไม่ครบหรือไม่ถูกต้อง');
+    return parsed;
 }
 
-// สร้าง Axios Client รวมศูนย์พร้อม Timeout ป้องกัน Request ค้าง
-const tiktokApi = axios.create({
-  baseURL: `https://${process.env.RAPIDAPI_HOST}`,
-  timeout: 15000, // 15 วินาที
-  headers: {
-    'Content-Type': 'application/json',
-    'X-RapidAPI-Key': process.env.RAPIDAPI_KEY as string,
-    'X-RapidAPI-Host': process.env.RAPIDAPI_HOST as string
-  }
-});
-
-// 1. ฟังก์ชันดึงข้อมูลโปรไฟล์ + สถิติช่อง
-export async function fetchAndSaveChannel(username: string): Promise<TikTokUserInfo> {
-  try {
-    console.log(`⏳ [TikWM] กำลังดึงข้อมูลช่อง @${username}...`);
-    const response = await tiktokApi.get('/user/info', {
-      params: { unique_id: username }
-    });
-    
-    // โครงสร้าง Response ของ TikWM
-    const rawData = response.data.data;
-    if (!rawData) {
-      throw new Error(response.data.msg || 'ไม่พบข้อมูลช่องนี้');
-    }
-
-    const userInfo: TikTokUserInfo = {
-      username: rawData.user.uniqueId || rawData.user.unique_id || username,
-      displayName: rawData.user.nickname || username,
-      avatarUrl: rawData.user.avatarMedium || rawData.user.avatar || '',
-      isVerified: rawData.user.verified || false,
-      followers: rawData.stats.followerCount || rawData.stats.followers || 0,
-      likes: rawData.stats.heartCount || rawData.stats.heart || rawData.stats.likes || 0,
-      videoCount: rawData.stats.videoCount || rawData.stats.video_count || 0
+export function parseVideo(value: unknown): VideoSnapshot {
+    const video = object(value);
+    const videoId = String(first(video.video_id, video.id, ''));
+    const postedSeconds = count(video.create_time);
+    const postedAt = new Date(postedSeconds * 1000);
+    if (!videoId || !Number.isFinite(postedAt.getTime()) || postedSeconds === 0) throw new SyncError('INVALID_UPSTREAM_DATA', 'ข้อมูลรหัสคลิปหรือเวลาโพสต์ไม่ครบ');
+    return {
+        videoId, postedAt,
+        caption: String(first(video.title, video.desc, '')),
+        coverUrl: String(first(video.cover, video.origin_cover, video.dynamic_cover, video.cover_url, '')),
+        duration: count(video.duration ?? 0),
+        views: count(first(video.play_count, video.views)),
+        likes: count(first(video.digg_count, video.likes)),
+        comments: count(first(video.comment_count, video.comments)),
+        shares: count(first(video.share_count, video.shares)),
+        favorites: count(first(video.collect_count, video.favorites, 0)),
     };
-
-    // 1. Save/Update ลงตาราง channels
-    const channelQuery = `
-      INSERT INTO channels (username, display_name, avatar_url, is_verified)
-      VALUES ($1, $2, $3, $4)
-      ON CONFLICT (username) 
-      DO UPDATE SET 
-        display_name = EXCLUDED.display_name,
-        avatar_url = EXCLUDED.avatar_url,
-        is_verified = EXCLUDED.is_verified
-      RETURNING id;
-    `;
-    const channelRes = await db.query<{ id: number }>(channelQuery, [
-      userInfo.username,
-      userInfo.displayName,
-      userInfo.avatarUrl,
-      userInfo.isVerified
-    ]);
-
-    const channelId = channelRes.rows[0].id;
-    const today = new Date().toISOString().split('T')[0];
-
-    // 2. Save สถิติรายวันลงตาราง channel_daily_stats
-    const statsQuery = `
-      INSERT INTO channel_daily_stats (channel_id, followers, total_likes, video_count, record_date)
-      VALUES ($1, $2, $3, $4, $5)
-      ON CONFLICT (channel_id, record_date)
-      DO UPDATE SET
-        followers = EXCLUDED.followers,
-        total_likes = EXCLUDED.total_likes,
-        video_count = EXCLUDED.video_count;
-    `;
-    await db.query(statsQuery, [
-      channelId,
-      userInfo.followers,
-      userInfo.likes,
-      userInfo.videoCount,
-      today
-    ]);
-
-    console.log(`✅ [TikWM] บันทึกสถิติช่อง @${username} ลง Supabase สำเร็จ!`);
-    
-    // ดึงวิดีโอ 30 คลิปล่าสุดต่อ (ใช้ 1 Request เท่าเดิม)
-    await fetchAndSaveUserVideos(channelId, userInfo.username);
-
-    return userInfo;
-
-  } catch (error: any) {
-    if (error.response) {
-      console.error('❌ TikWM Error Status:', error.response.status);
-      console.error('❌ TikWM Response Data:', error.response.data);
-    } else {
-      console.error('❌ เกิดข้อผิดพลาดในการดึงข้อมูลช่อง:', error.message);
-    }
-    throw error;
-  }
 }
 
-// 2. ฟังก์ชันดึงวิดีโอย้อนหลัง 30 คลิปล่าสุด (1 Request)
-export async function fetchAndSaveUserVideos(channelId: number, username: string): Promise<void> {
-  try {
-    console.log(`⏳ [TikWM] กำลังดึง 30 วิดีโอล่าสุดของ @${username}...`);
-    const response = await tiktokApi.get('/user/posts', {
-      params: { 
-        unique_id: username, 
-        count: 30, // ดึง 30 คลิปใน 1 Request ฟรี
-        cursor: 0,
-        sort_type: 0
-      }
-    });
-    
-    const videosList = response.data.data?.videos || response.data.videos || [];
+export class TikwmProvider implements TikTokProvider {
+    constructor(private client: Pick<AxiosInstance, 'get'> = axios.create({
+        baseURL: `https://${process.env.RAPIDAPI_HOST}`,
+        timeout: 15000,
+        headers: { 'X-RapidAPI-Key': process.env.RAPIDAPI_KEY, 'X-RapidAPI-Host': process.env.RAPIDAPI_HOST },
+    })) {}
 
-    for (const vid of videosList) {
-      const videoId = String(vid.video_id || vid.id || '');
-      if (!videoId) continue;
-
-      const coverUrl = vid.cover || vid.origin_cover || vid.dynamic_cover || vid.cover_url || '';
-      const views: number = Number(vid.play_count || vid.views || 0);
-      const likes: number = Number(vid.digg_count || vid.likes || 0);
-      const comments: number = Number(vid.comment_count || vid.comments || 0);
-      const shares: number = Number(vid.share_count || vid.shares || 0);
-      const favorites: number = Number(vid.collect_count || vid.favorites || 0);
-      const duration: number = Number(vid.duration || 0);
-      const createTime: number = Number(vid.create_time || Math.floor(Date.now() / 1000));
-
-      // 1. บันทึก Metadata ลงตาราง videos
-      const videoQuery = `
-        INSERT INTO videos (
-          channel_id, video_id, caption, cover_url, duration, posted_at
-        )
-        VALUES ($1, $2, $3, $4, $5, to_timestamp($6::double precision))
-        ON CONFLICT (video_id) 
-        DO UPDATE SET
-          caption = EXCLUDED.caption,
-          cover_url = EXCLUDED.cover_url,
-          duration = EXCLUDED.duration
-        RETURNING id;
-      `;
-
-      const videoRes = await db.query<{ id: number }>(videoQuery, [
-        channelId,
-        videoId,
-        vid.title || vid.desc || '',
-        coverUrl,
-        duration,
-        createTime
-      ]);
-
-      const insertedVideoDbId = videoRes.rows[0].id;
-
-      // 2. บันทึกสถิติตัวเลขลงตาราง video_stats
-      const statsQuery = `
-        INSERT INTO video_stats (
-          video_id, views, likes, comments, shares, favorites
-        )
-        VALUES ($1, $2, $3, $4, $5, $6);
-      `;
-
-      await db.query(statsQuery, [
-        insertedVideoDbId,
-        views,
-        likes,
-        comments,
-        shares,
-        favorites
-      ]);
-    }
-
-    console.log(`✅ [TikWM] บันทึกวิดีโอ ${videosList.length} คลิปลง Supabase สำเร็จ!`);
-
-  } catch (error: any) {
-    console.error('❌ เกิดข้อผิดพลาดในการดึงวิดีโอ:', error.message);
-  }
-}
-
-// 3. Backfill ดึงคลิปย้อนหลังทั้งหมดของช่อง
-export async function initialBackfillChannelVideos(
-  channelId: number, 
-  username: string
-): Promise<{ totalFetched: number; isCompleted: boolean }> {
-  let cursor: string | number = 0;
-  let hasMore = true;
-  let totalFetched = 0;
-  const BATCH_SIZE = 30;
-
-  console.log(`🚀 [Backfill] เริ่มดึงข้อมูลคลิปย้อนหลังของ @${username}...`);
-
-  while (hasMore) {
-    try {
-      console.log(`⏳ [Backfill] กำลังดึงชุดคลิปที่ Cursor: ${cursor}...`);
-      const apiRes: any = await tiktokApi.get('/user/posts', {
-        params: { 
-          unique_id: username, 
-          count: BATCH_SIZE,
-          cursor: cursor,
-          sort_type: 0
+    private async request(path: string, params: Record<string, string | number>) {
+        try {
+            const response = await this.client.get(path, { params });
+            const envelope = object(response.data);
+            if (envelope.code !== undefined && Number(envelope.code) !== 0) throw new SyncError('UPSTREAM_REJECTED', 'บริการ TikTok ปฏิเสธคำขอ กรุณาลองใหม่ภายหลัง');
+            return object(envelope.data ?? envelope);
+        } catch (error) {
+            if (error instanceof SyncError) throw error;
+            if (axios.isAxiosError(error) && error.response?.status === 429) throw new SyncError('UPSTREAM_RATE_LIMIT', 'ถึงขีดจำกัดคำขอ TikTok กรุณาลองใหม่ภายหลัง');
+            throw new SyncError('UPSTREAM_UNAVAILABLE', 'เชื่อมต่อบริการ TikTok ไม่สำเร็จ กรุณาลองใหม่ภายหลัง');
         }
-      });
-
-      const resData: any = apiRes.data?.data || apiRes.data;
-      const videosList = resData?.videos || [];
-
-      if (videosList.length === 0) {
-        console.log(`ℹ️ [Backfill] ไม่พบวิดีโอเพิ่มเติมแล้ว`);
-        break;
-      }
-
-      // บันทึกลง Supabase
-      for (const vid of videosList) {
-        const videoId = String(vid.video_id || vid.id || '');
-        if (!videoId) continue; // ข้ามถ้าไม่มี Video ID
-
-        const coverUrl = vid.cover || vid.origin_cover || vid.dynamic_cover || vid.cover_url || '';
-        const views = Number(vid.play_count || vid.views || 0);
-        const likes = Number(vid.digg_count || vid.likes || 0);
-        const comments = Number(vid.comment_count || vid.comments || 0);
-        const shares = Number(vid.share_count || vid.shares || 0);
-        const favorites = Number(vid.collect_count || vid.favorites || 0);
-        const duration = Number(vid.duration || 0);
-        const createTime = Number(vid.create_time || Math.floor(Date.now() / 1000));
-
-        // 1. บันทึก Metadata ลง videos
-        const videoQuery = `
-          INSERT INTO videos (
-            channel_id, video_id, caption, cover_url, duration, posted_at
-          )
-          VALUES ($1, $2, $3, $4, $5, to_timestamp($6::double precision))
-          ON CONFLICT (video_id) 
-          DO UPDATE SET
-            caption = EXCLUDED.caption,
-            cover_url = EXCLUDED.cover_url,
-            duration = EXCLUDED.duration
-          RETURNING id;
-        `;
-
-        const videoRes = await db.query<{ id: number }>(videoQuery, [
-          channelId,
-          videoId,
-          vid.title || vid.desc || '',
-          coverUrl,
-          duration,
-          createTime
-        ]);
-
-        const insertedVideoDbId = videoRes.rows[0].id;
-
-        // 2. บันทึกสถิติตัวเลขลง video_stats
-        const statsQuery = `
-          INSERT INTO video_stats (
-            video_id, views, likes, comments, shares, favorites
-          )
-          VALUES ($1, $2, $3, $4, $5, $6);
-        `;
-
-        await db.query(statsQuery, [
-          insertedVideoDbId,
-          views,
-          likes,
-          comments,
-          shares,
-          favorites
-        ]);
-      }
-
-      totalFetched += videosList.length;
-      console.log(`📦 [Backfill Progress] บันทึกแล้ว ${totalFetched} คลิป...`);
-
-      // ตรวจสอบ Cursor สำหรับรอบถัดไป
-      hasMore = Boolean(resData.hasMore || resData.has_more);
-      cursor = resData.cursor || resData.next_cursor || 0;
-
-      if (!cursor || cursor === 0 || cursor === '0') break;
-
-      // พัก 1.5 วินาที คั่นระหว่างรอบเพื่อป้องกัน Rate Limit
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-
-    } catch (error: any) {
-      console.error(`❌ [Backfill Error] ขัดข้องที่ Cursor ${cursor}:`, error.message);
-      if (error.response) {
-        console.error('❌ API Details:', error.response.data);
-      }
-      return { totalFetched, isCompleted: false };
     }
-  }
 
-  console.log(`🎉 [Backfill Complete] ดึงและบันทึกคลิปสำเร็จทั้งหมด ${totalFetched} คลิปลง Supabase!`);
-  return { totalFetched, isCompleted: true };
+    async profile(username: string): Promise<TikTokUserInfo> {
+        const raw = await this.request('/user/info', { unique_id: username });
+        const user = object(raw.user), stats = object(raw.stats);
+        const canonical = normalizeUsername(first(user.uniqueId, user.unique_id, username));
+        if (canonical !== username) throw new SyncError('USERNAME_CHANGED', 'ชื่อช่องเปลี่ยนไป โปรดใช้ชื่อช่องปัจจุบัน');
+        return {
+            username: canonical, displayName: String(user.nickname ?? username),
+            avatarUrl: String(first(user.avatarMedium, user.avatar, '')), isVerified: user.verified === true,
+            followers: count(first(stats.followerCount, stats.followers)),
+            likes: count(first(stats.heartCount, stats.heart, stats.likes)),
+            videoCount: count(first(stats.videoCount, stats.video_count)),
+        };
+    }
+
+    async posts(username: string, cursor: string): Promise<VideoPage> {
+        const raw = await this.request('/user/posts', { unique_id: username, count: 30, cursor, sort_type: 0 });
+        // TikWM can append pinned clips to the 30 requested regular posts.
+        if (!Array.isArray(raw.videos) || raw.videos.length > 60) throw new SyncError('INVALID_UPSTREAM_DATA', 'รายการคลิปจาก TikTok ไม่ครบถ้วนหรือเกินขนาดที่ร้องขอ');
+        const regularPosts = raw.videos.filter(value => ![true, 1, '1'].includes(object(value).is_top as boolean | number | string));
+        if (regularPosts.length > 30) throw new SyncError('INVALID_UPSTREAM_DATA', 'จำนวนคลิปปกติเกินขนาดหน้าที่ร้องขอ');
+        const more = first(raw.hasMore, raw.has_more);
+        if (![true, false, 0, 1, '0', '1'].includes(more as boolean | number | string)) throw new SyncError('INVALID_PAGINATION', 'ข้อมูลแบ่งหน้าจาก TikTok ไม่ครบถ้วน');
+        const hasMore = more === true || more === 1 || more === '1';
+        const next = first(raw.cursor, raw.next_cursor);
+        const nextCursor = next === undefined ? '' : String(next);
+        if (hasMore && (!raw.videos.length || !nextCursor || nextCursor === '0' || nextCursor === cursor)) {
+            throw new SyncError('INVALID_PAGINATION', 'ไม่สามารถเลื่อนไปหน้าถัดไปของคลิปได้');
+        }
+        return { videos: raw.videos.map(parseVideo), nextCursor: hasMore ? nextCursor : null };
+    }
 }

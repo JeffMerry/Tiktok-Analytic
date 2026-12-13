@@ -1,40 +1,35 @@
 import cron from 'node-cron';
 import db from '../config/db';
-import { fetchAndSaveChannel } from './tiktokApi';
+import { syncService } from './syncRuntime';
+import type { SyncService } from './syncService';
 
-/**
- * ฟังก์ชันเริ่มต้นการทำงานของ Cron Job อัปเดตข้อมูล TikTok รายวันอัตโนมัติ
- */
-export function startCronJobs(): void {
-  console.log('⏰ [Scheduler] เริ่มต้นการทำงานของ Cron Job Service...');
-
-  // ตั้งเวลา: รันวันละ 1 ครั้ง ทุกเที่ยงคืน (00:00 น.)
-  const cronSchedule = '0 0 * * *';
-
-  cron.schedule(cronSchedule, async () => {
-    console.log('⏰ [Cron Job] ถึงเวลาอัปเดตข้อมูลช่อง TikTok ประจำวัน...');
-    try {
-      // 1. ดึงรายชื่อทุกช่องที่มีในฐานข้อมูล
-      const channelsRes = await db.query<{ username: string }>('SELECT username FROM channels');
-      
-      if (channelsRes.rows.length === 0) {
-        console.log('ℹ️ [Cron Job] ยังไม่มีช่องที่ต้องติดตามในระบบ');
-        return;
-      }
-
-      // 2. ทยอยอัปเดตทีละช่อง
-      for (const channel of channelsRes.rows) {
-        console.log(`⏳ [Cron Job] กำลังอัปเดตข้อมูลช่อง @${channel.username}...`);
-        await fetchAndSaveChannel(channel.username);
-        // พัก 2 วินาทีระหว่างช่องเพื่อป้องกัน Rate Limit
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-      }
-
-      console.log('✅ [Cron Job] อัปเดตข้อมูลทุกช่องลง Database ประจำวันเรียบร้อยแล้ว!');
-    } catch (error: any) {
-      console.error('❌ [Cron Job Error] เกิดข้อผิดพลาดในการรัน Cron Job:', error.message);
+export async function syncAllChannels(service: Pick<SyncService, 'run'> = syncService, query = db.query) {
+    const channels = await query<{ username: string }>('SELECT username FROM channels ORDER BY id');
+    for (const channel of channels.rows) {
+        try {
+            const result = await service.run(channel.username, 'scheduler', 'rotating');
+            console.log(`[Sync] ${channel.username}: ${result.skipped ? 'already synced today' : result.run?.status}`);
+        } catch {
+            // One channel's failure or active manual sync must not stop the other channels.
+            console.error(`[Sync] ${channel.username}: unavailable or already running; check sync history`);
+        }
     }
-  });
+}
 
-  console.log(`📡 [Scheduler] ลงทะเบียน Cron Job (${cronSchedule}) ประจำวันเรียบร้อยแล้ว`);
+export function startCronJobs(service = syncService, query = db.query) {
+    const { schedulerMode, schedule } = service.config;
+    if (!cron.validate(schedule)) throw new Error('Invalid SYNC_CRON_SCHEDULE');
+    if (schedulerMode !== 'internal') {
+        console.log(`[Scheduler] mode=${schedulerMode}; internal scheduler disabled`);
+        return null;
+    }
+    console.log(`[Scheduler] ${schedule} Asia/Bangkok; external cron disabled`);
+    const run = async () => {
+        try { await syncAllChannels(service, query); }
+        catch { console.error('[Scheduler] Cannot read tracked channels'); }
+    };
+    const task = cron.schedule(schedule, run, { timezone: 'Asia/Bangkok', noOverlap: true });
+    // Catch up once after a restart; the database deduplicates successful daily work across processes.
+    void run();
+    return task;
 }
