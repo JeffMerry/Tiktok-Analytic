@@ -1,11 +1,10 @@
 "use client";
 
 import React, { useEffect, useState, useRef, useCallback } from "react";
-import Link from "next/link";
 import { Sidebar } from "@/components/sidebar";
 import { Topbar } from "@/components/topbar";
 import { TopVideosCard, TopVideoItem } from "@/components/stats/top-videos-card";
-import { ArrowLeft, Video, Loader2, CheckCircle2 } from "lucide-react";
+import { LoadError } from "@/components/load-error";
 import type { VideoItem } from "@/src/services/api";
 import { API_BASE_URL } from "@/lib/config";
 
@@ -22,19 +21,19 @@ function mapApiVideoToTopVideo(video: VideoItem, rank: number): TopVideoItem {
   const shares = Number(video.shares_count || 0);
   const er = Number(video.engagement_rate || 0);
 
-  const postedDate = video.posted_at ? new Date(video.posted_at) : new Date();
-  const dateFormatted = postedDate.toLocaleDateString("en-US", {
+  const postedDate = video.posted_at ? new Date(video.posted_at) : null;
+  const dateFormatted = postedDate?.toLocaleDateString("th-TH", {
     timeZone: "Asia/Bangkok",
     month: "short",
     day: "numeric",
     year: "numeric",
-  });
-  const timeFormatted = postedDate.toLocaleTimeString("en-US", {
+  }) ?? "ไม่ทราบวันเผยแพร่";
+  const timeFormatted = postedDate?.toLocaleTimeString("th-TH", {
     timeZone: "Asia/Bangkok",
     hour: "numeric",
     minute: "2-digit",
-    hour12: true,
-  });
+    hour12: false,
+  }) ?? "—";
 
   const durSec = typeof video.duration === "number" ? video.duration : parseInt(video.duration) || 0;
   const durMins = Math.floor(durSec / 60);
@@ -44,9 +43,10 @@ function mapApiVideoToTopVideo(video: VideoItem, rank: number): TopVideoItem {
   return {
     id: video.tiktok_video_id || String(rank),
     rank: rank,
-    title: video.caption || "Untitled Video",
-    thumbnail: video.cover_url || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&h=350&q=80",
-    duration: durationFormatted !== "00:00" ? durationFormatted : "01:00",
+    url: video.tiktok_video_id ? `https://www.tiktok.com/@jjayallday/video/${video.tiktok_video_id}` : undefined,
+    title: video.caption || "ไม่มีคำบรรยาย",
+    thumbnail: video.cover_url || "",
+    duration: durationFormatted !== "00:00" ? durationFormatted : "—",
     date: dateFormatted,
     postedTime: timeFormatted,
     views: views,
@@ -60,159 +60,100 @@ function mapApiVideoToTopVideo(video: VideoItem, rank: number): TopVideoItem {
 
 export default function VideosPage() {
   const [videos, setVideos] = useState<TopVideoItem[]>([]);
-  const [page, setPage] = useState<number>(1);
+  const [page, setPage] = useState<number>(0);
   const [hasMore, setHasMore] = useState<boolean>(true);
   const [totalCount, setTotalCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ page: number } | null>(null);
 
   const observerTarget = useRef<HTMLDivElement | null>(null);
 
-  // Fetch Videos by Page
-  const fetchVideosPage = useCallback(async (pageNum: number, isInitial = false) => {
+  const activeRequest = useRef<AbortController | null>(null);
+
+  const fetchVideosPage = useCallback(async (pageNum: number) => {
+    if (activeRequest.current) return;
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    if (pageNum === 1) setLoading(true);
+    else setLoadingMore(true);
+
     try {
-      if (isInitial) {
-        setLoading(true);
-      } else {
-        setLoadingMore(true);
-      }
-
-      const res = await fetch(
-        `${API_BASE_URL}/analytics/videos/jjayallday?page=${pageNum}&limit=20&sortBy=views_count&order=DESC`
+      const response = await fetch(
+        `${API_BASE_URL}/analytics/videos/jjayallday?page=${pageNum}&limit=20&sortBy=views_count&order=DESC`,
+        { signal: controller.signal },
       );
+      if (!response.ok) throw new Error("Video page unavailable");
+      const result = await response.json();
+      if (!Array.isArray(result.data)) throw new Error("Invalid video response");
+      if (controller.signal.aborted) return;
 
-      if (!res.ok) {
-        throw new Error("ไม่สามารถดึงข้อมูลวิดีโอได้");
-      }
-
-      const result = await res.json();
-      if (result.data && Array.isArray(result.data)) {
-        const currentCount = (pageNum - 1) * 20;
-        const newMapped: TopVideoItem[] = result.data.map((item: VideoItem, idx: number) =>
-          mapApiVideoToTopVideo(item, currentCount + idx + 1)
-        );
-
-        if (isInitial) {
-          setVideos(newMapped);
-        } else {
-          setVideos((prev) => [...prev, ...newMapped]);
-        }
-
-        if (result.pagination) {
-          setTotalCount(result.pagination.total || 0);
-          setHasMore(result.pagination.page < result.pagination.totalPages);
-        } else {
-          setHasMore(newMapped.length === 20);
-        }
-      }
-    } catch (err: unknown) {
-      setError((err instanceof Error ? err.message : "") || "เกิดข้อผิดพลาดในการเชื่อมต่อกับ API");
+      const mapped: TopVideoItem[] = result.data.map((item: VideoItem, index: number) =>
+        mapApiVideoToTopVideo(item, (pageNum - 1) * 20 + index + 1));
+      setVideos(previous => {
+        if (pageNum === 1) return mapped;
+        const existing = new Set(previous.map(video => video.id));
+        return [...previous, ...mapped.filter(video => !existing.has(video.id))];
+      });
+      if (result.pagination) setTotalCount(result.pagination.total ?? 0);
+      setHasMore(mapped.length > 0 && (result.pagination
+        ? result.pagination.page < result.pagination.totalPages
+        : mapped.length === 20));
+      // Advance only after a successful response. Retry keeps the same page.
+      setPage(pageNum);
+      setError(null);
+    } catch {
+      if (!controller.signal.aborted) setError({ page: pageNum });
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (activeRequest.current === controller) {
+        activeRequest.current = null;
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
+      }
     }
   }, []);
 
-  // Initial Fetch (Page 1)
   useEffect(() => {
     let cancelled = false;
-    queueMicrotask(() => { if (!cancelled) void fetchVideosPage(1, true); });
-    return () => { cancelled = true; };
+    queueMicrotask(() => { if (!cancelled) void fetchVideosPage(1); });
+    return () => {
+      cancelled = true;
+      activeRequest.current?.abort();
+      activeRequest.current = null;
+    };
   }, [fetchVideosPage]);
 
-  // Infinite Scroll IntersectionObserver
   useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting && hasMore && !loading && !loadingMore) {
-          const nextPage = page + 1;
-          setPage(nextPage);
-          fetchVideosPage(nextPage, false);
-        }
-      },
-      { threshold: 0.5 }
-    );
-
-    const currentRef = observerTarget.current;
-    if (currentRef) {
-      observer.observe(currentRef);
-    }
-
-    return () => {
-      if (currentRef) {
-        observer.unobserve(currentRef);
-      }
-    };
-  }, [hasMore, loading, loadingMore, page, fetchVideosPage]);
+    if (!hasMore || loading || loadingMore || error) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries[0].isIntersecting) void fetchVideosPage(page + 1);
+    }, { threshold: 0.5 });
+    const target = observerTarget.current;
+    if (target) observer.observe(target);
+    return () => observer.disconnect();
+  }, [hasMore, loading, loadingMore, error, page, fetchVideosPage]);
 
   return (
     <div className="flex min-h-svh bg-background">
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar />
-        <main className="flex-1 space-y-6 px-5 py-6 sm:px-8">
-          <div className="flex items-center justify-between">
-            <Link
-              href="/"
-              className="inline-flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-white transition-colors bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-lg"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              Back to Dashboard
-            </Link>
+        <Topbar rightContent={page > 0 && <span className="text-sm text-muted-foreground">{totalCount.toLocaleString("th-TH")} คลิปที่ติดตาม</span>} />
+        <main id="main-content" tabIndex={-1} className="flex-1 space-y-6 px-4 py-7 pb-24 sm:px-6 lg:px-10 lg:pb-8">
+          {loading && videos.length === 0 && <p role="status" className="py-12 text-sm text-muted-foreground">กำลังโหลดคลิป…</p>}
+          {videos.length > 0 && <TopVideosCard videos={videos} library />}
+          {error && <LoadError message={error.page === 1 ? "โหลดคลิปไม่สำเร็จ กรุณาลองใหม่" : "โหลดคลิปเพิ่มเติมไม่สำเร็จ รายการที่โหลดแล้วอยู่ด้านบน"}
+            onRetry={() => void fetchVideosPage(error.page)} retrying={loading || loadingMore}
+            retryLabel={error.page === 1 ? "ลองโหลดใหม่" : "ลองโหลดต่อ"} />}
+          <div className="flex min-h-11 items-center justify-center py-4">
+            {loadingMore ? <p role="status" className="text-sm text-muted-foreground">กำลังโหลดคลิปเพิ่มเติม…</p>
+              : !error && page > 0 && hasMore ? <button type="button" onClick={() => void fetchVideosPage(page + 1)}
+                className="min-h-11 rounded-lg border border-border bg-card px-5 text-sm hover:bg-secondary">โหลดเพิ่ม</button>
+              : !error && page > 0 && !hasMore && <p className="text-sm text-muted-foreground">แสดงครบแล้ว ({videos.length.toLocaleString("th-TH")} คลิป)</p>}
           </div>
-
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-200">
-                <Video className="w-5 h-5 text-cyan-400" />
-              </div>
-              <div>
-                <h1 className="text-xl font-bold text-white tracking-tight">
-                  All Video Analytics
-                </h1>
-                <p className="text-xs text-zinc-400">
-                  Detailed metrics for all your posted TikTok videos ({totalCount > 0 ? `${totalCount} videos` : "loading..."}).
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {loading && (
-            <div className="flex h-40 items-center justify-center text-zinc-400 gap-2">
-              <Loader2 className="w-5 h-5 animate-spin text-cyan-400" />
-              <span>กำลังดึงข้อมูลวิดีโอจากเซิร์ฟเวอร์...</span>
-            </div>
-          )}
-
-          {error && (
-            <div className="rounded-lg bg-destructive/10 p-4 text-destructive text-sm">
-              {error}
-            </div>
-          )}
-
-          {!loading && !error && (
-            <div className="w-full space-y-4">
-              <TopVideosCard videos={videos} />
-
-              {/* Infinite Scroll Sentinel / Loading Status */}
-              <div ref={observerTarget} className="py-6 flex justify-center items-center">
-                {loadingMore && (
-                  <div className="flex items-center gap-2 text-xs text-zinc-400 bg-zinc-900/80 border border-zinc-800 px-4 py-2 rounded-full shadow-md">
-                    <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
-                    <span>กำลังโหลดวิดีโอเพิ่มเติม...</span>
-                  </div>
-                )}
-
-                {!hasMore && videos.length > 0 && (
-                  <div className="flex items-center gap-2 text-xs text-zinc-400 bg-zinc-900/60 border border-zinc-800/80 px-4 py-2 rounded-full">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                    <span>โหลดวิดีโอทั้งหมดแล้ว (รวม {videos.length} รายการ)</span>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
+          {!error && hasMore && page > 0 && <div ref={observerTarget} aria-hidden="true" className="h-px" />}
+          {!loading && !error && page > 0 && videos.length === 0 && <TopVideosCard videos={[]} library />}
         </main>
       </div>
     </div>

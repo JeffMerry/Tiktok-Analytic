@@ -78,19 +78,19 @@ export function StatCardsGrid({
       />
 
       {/* 2. 4-Column Stat Cards Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <FollowersCard
-          followers={profile.followers}
-          change={metrics.followersChange ?? null}
-          comparisonText={metrics.comparisonText ?? "ยอดสะสมปัจจุบัน"}
-          sparklineData={metrics.followersSparkline}
-        />
+      <div className="metric-strip">
         <ViewsCard
           totalViews={metrics.totalViews}
           avgViews={metrics.avgViewsPerVideo}
           change={metrics.viewsChange ?? null}
           comparisonText={metrics.comparisonText ?? "ยอดสะสมปัจจุบัน"}
           sparklineData={metrics.viewsSparkline?.every(value => value !== null) ? metrics.viewsSparkline as number[] : []}
+        />
+        <FollowersCard
+          followers={profile.followers}
+          change={metrics.followersChange ?? null}
+          comparisonText={metrics.comparisonText ?? "ยอดสะสมปัจจุบัน"}
+          sparklineData={metrics.followersSparkline}
         />
         <LikesCard
           likes={profile.likes}

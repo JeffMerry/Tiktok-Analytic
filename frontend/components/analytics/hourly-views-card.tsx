@@ -11,7 +11,6 @@ import {
   Tooltip,
   Cell,
 } from "recharts";
-import { Clock } from "lucide-react";
 
 export interface HourStatItem {
   hour: number;
@@ -45,46 +44,42 @@ export function HourlyViewsCard({ data }: HourlyViewsCardProps) {
     [chartData, activeKey]
   );
 
-  const bestHourItem = useMemo(() => {
-    return [...chartData].sort((a, b) => Number(b[activeKey]) - Number(a[activeKey]))[0];
-  }, [chartData, activeKey]);
 
   return (
-    <div className="w-full bg-[#10131a] border border-zinc-800/80 rounded-2xl p-5 sm:p-6 text-zinc-100 shadow-xl flex flex-col justify-between">
+    <div className="w-full bg-card border border-border/80 rounded-2xl p-5 sm:p-6 text-foreground shadow-none flex flex-col justify-between">
       {/* Header with Switcher Tabs */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shrink-0">
-            <Clock className="w-5 h-5" />
-          </div>
           <div>
-            <h3 className="text-base font-bold text-white tracking-wide">
-              ยอดวิวเฉลี่ยรายชั่วโมง (00:00 - 23:00 น.)
-            </h3>
-            <p className="text-xs text-zinc-400 mt-0.5">
-              ดูช่วงเวลาที่ผู้ชมเข้ามารับชมคอนเทนต์มากที่สุด
+            <h2 className="text-base font-semibold text-foreground">
+              ผลตอบรับตามชั่วโมงที่โพสต์
+            </h2>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              เปรียบเทียบค่าเฉลี่ยของคลิปที่โพสต์ในแต่ละชั่วโมง
             </p>
           </div>
         </div>
 
         {/* Tab Switcher */}
-        <div className="flex items-center bg-zinc-900/90 border border-zinc-800/90 p-1 rounded-xl shrink-0 self-start sm:self-auto">
+        <div className="flex items-center bg-muted/90 border border-border/90 p-1 rounded-xl shrink-0 self-start sm:self-auto">
           <button
+            aria-pressed={metricTab === "views"}
             onClick={() => setMetricTab("views")}
-            className={`px-3 py-1 text-xs font-semibold rounded-lg transition-all ${
+            className={`min-h-11 px-3 text-sm font-medium rounded-lg transition-colors ${
               metricTab === "views"
-                ? "bg-teal-500 text-zinc-950 font-bold shadow-md shadow-teal-500/20"
-                : "text-zinc-400 hover:text-zinc-200"
+                ? "bg-action text-white font-bold shadow-none "
+                : "text-muted-foreground hover:text-foreground"
             }`}
           >
             ยอดวิว
           </button>
           <button
+            aria-pressed={metricTab === "engagement"}
             onClick={() => setMetricTab("engagement")}
-            className={`px-3 py-1 text-xs font-semibold rounded-lg transition-all ${
+            className={`min-h-11 px-3 text-sm font-medium rounded-lg transition-colors ${
               metricTab === "engagement"
-                ? "bg-teal-500 text-zinc-950 font-bold shadow-md shadow-teal-500/20"
-                : "text-zinc-400 hover:text-zinc-200"
+                ? "bg-action text-white font-bold shadow-none "
+                : "text-muted-foreground hover:text-foreground"
             }`}
           >
             การมีส่วนร่วม
@@ -94,53 +89,30 @@ export function HourlyViewsCard({ data }: HourlyViewsCardProps) {
 
       {/* Bar Chart */}
       <div className="relative w-full h-72 pt-4">
-        {/* Highlight Peak Badge floating on top */}
-        {bestHourItem && (
-          <div className="absolute top-0 right-4 z-10 hidden sm:inline-flex items-center gap-2 rounded-xl border border-cyan-500/30 bg-zinc-900/90 px-3 py-1 text-xs font-semibold shadow-xl backdrop-blur-md">
-            <span className="text-zinc-400">{bestHourItem.label}</span>
-            <span className="h-2 w-2 rounded-full bg-cyan-400" />
-            <span className="text-cyan-400 font-bold">
-              {metricTab === "views"
-                ? formatCompact(bestHourItem.avgViews)
-                : `${bestHourItem.avgEngagement}%`}
-            </span>
-          </div>
-        )}
-
         <ResponsiveContainer width="100%" height="100%">
           <BarChart
             data={chartData}
             margin={{ top: 15, right: 5, left: -20, bottom: 0 }}
           >
-            <defs>
-              <linearGradient id="peakHourGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#22d3ee" stopOpacity={1} />
-                <stop offset="100%" stopColor="#0891b2" stopOpacity={0.8} />
-              </linearGradient>
-              <linearGradient id="normalHourGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#38bdf8" stopOpacity={0.85} />
-                <stop offset="100%" stopColor="#2563eb" stopOpacity={0.6} />
-              </linearGradient>
-            </defs>
 
             <CartesianGrid
               strokeDasharray="3 3"
-              stroke="#1f242d"
+              stroke="var(--border)"
               vertical={false}
             />
 
             <XAxis
               dataKey="displayLabel"
-              stroke="#64748b"
-              tick={{ fill: "#64748b", fontSize: 10 }}
-              axisLine={{ stroke: "#272e3b" }}
+              stroke="var(--muted-foreground)"
+              tick={{ fill: "var(--muted-foreground)", fontSize: 10 }}
+              axisLine={{ stroke: "var(--border)" }}
               tickLine={false}
               interval={1}
             />
 
             <YAxis
-              stroke="#64748b"
-              tick={{ fill: "#64748b", fontSize: 11 }}
+              stroke="var(--muted-foreground)"
+              tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}
               axisLine={false}
               tickLine={false}
               tickFormatter={(v) =>
@@ -153,14 +125,14 @@ export function HourlyViewsCard({ data }: HourlyViewsCardProps) {
                 if (active && payload && payload.length) {
                   const item = payload[0].payload;
                   return (
-                    <div className="bg-zinc-900/95 border border-zinc-700/80 text-xs p-3 rounded-xl shadow-2xl backdrop-blur-md min-w-[130px]">
-                      <div className="font-bold text-white border-b border-zinc-800 pb-1 mb-1.5">
+                    <div className="bg-muted/95 border border-border/80 text-xs p-3 rounded-xl shadow-none backdrop-blur-md min-w-[130px]">
+                      <div className="font-bold text-foreground border-b border-border pb-1 mb-1.5">
                         เวลา {item.label} น.
                       </div>
-                      <div className="text-cyan-400 font-semibold">
+                      <div className="text-primary font-semibold">
                         ยอดวิวเฉลี่ย: {Number(item.avgViews).toLocaleString()}
                       </div>
-                      <div className="text-purple-400 font-semibold mt-0.5">
+                      <div className="text-chart-4 font-semibold mt-0.5">
                         ER: {Number(item.avgEngagement).toFixed(2)}%
                       </div>
                     </div>
@@ -171,6 +143,7 @@ export function HourlyViewsCard({ data }: HourlyViewsCardProps) {
             />
 
             <Bar
+              isAnimationActive={false}
               dataKey={activeKey}
               radius={[4, 4, 0, 0]}
               maxBarSize={20}
@@ -180,7 +153,7 @@ export function HourlyViewsCard({ data }: HourlyViewsCardProps) {
                 return (
                   <Cell
                     key={`hour-bar-${index}`}
-                    fill={isMax ? "url(#peakHourGrad)" : "url(#normalHourGrad)"}
+                    fill={isMax ? "var(--chart-1)" : "var(--chart-5)"}
                   />
                 );
               })}

@@ -12,7 +12,6 @@ import {
   Cell,
   LabelList,
 } from "recharts";
-import { Flame } from "lucide-react";
 
 export interface DayStatItem {
   dayIndex: number;
@@ -42,7 +41,7 @@ function CustomBarLabel(props: { x?: number | string; y?: number | string; width
     <text
       x={Number(x ?? 0) + Number(width ?? 0) / 2}
       y={Number(y ?? 0) - 8}
-      fill="#e2e8f0"
+      fill="var(--foreground)"
       textAnchor="middle"
       fontSize={11}
       fontWeight="bold"
@@ -61,27 +60,21 @@ export function DailyViewsCard({ data }: DailyViewsCardProps) {
   );
 
   return (
-    <div className="w-full bg-[#10131a] border border-zinc-800/80 rounded-2xl p-5 sm:p-6 text-zinc-100 shadow-xl flex flex-col justify-between">
+    <div className="w-full bg-card border border-border/80 rounded-2xl p-5 sm:p-6 text-foreground shadow-none flex flex-col justify-between">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-teal-500/15 border border-teal-500/30 flex items-center justify-center text-teal-400 shrink-0">
-            <Flame className="w-5 h-5" />
-          </div>
           <div>
-            <h3 className="text-base font-bold text-white tracking-wide">
+            <h2 className="text-base font-semibold text-foreground">
               ยอดวิวเฉลี่ยรายวัน (จันทร์ - อาทิตย์)
-            </h3>
-            <p className="text-xs text-zinc-400 mt-0.5">
+            </h2>
+            <p className="text-xs text-muted-foreground mt-0.5">
               เปรียบเทียบยอดวิวเฉลี่ยในแต่ละวันของสัปดาห์
             </p>
           </div>
         </div>
 
-        {/* Dropdown pill */}
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-zinc-900/80 border border-zinc-800 text-xs text-zinc-300 font-medium self-start sm:self-auto">
-          <span>ค่าเฉลี่ยต่อวัน</span>
-        </div>
+
       </div>
 
       {/* Bar Chart */}
@@ -91,37 +84,24 @@ export function DailyViewsCard({ data }: DailyViewsCardProps) {
             data={chartData}
             margin={{ top: 20, right: 10, left: -15, bottom: 0 }}
           >
-            <defs>
-              {/* Highlight Peak Day Gradient (Cyan Glow) */}
-              <linearGradient id="peakDayGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#22d3ee" stopOpacity={1} />
-                <stop offset="100%" stopColor="#0891b2" stopOpacity={0.8} />
-              </linearGradient>
-
-              {/* Normal Day Gradient (Blue Glow) */}
-              <linearGradient id="normalDayGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#38bdf8" stopOpacity={0.9} />
-                <stop offset="100%" stopColor="#2563eb" stopOpacity={0.7} />
-              </linearGradient>
-            </defs>
 
             <CartesianGrid
               strokeDasharray="3 3"
-              stroke="#1f242d"
+              stroke="var(--border)"
               vertical={false}
             />
 
             <XAxis
               dataKey="dayShortTH"
-              stroke="#64748b"
-              tick={{ fill: "#94a3b8", fontSize: 12, fontWeight: 500 }}
-              axisLine={{ stroke: "#272e3b" }}
+              stroke="var(--muted-foreground)"
+              tick={{ fill: "var(--muted-foreground)", fontSize: 12, fontWeight: 500 }}
+              axisLine={{ stroke: "var(--border)" }}
               tickLine={false}
             />
 
             <YAxis
-              stroke="#64748b"
-              tick={{ fill: "#64748b", fontSize: 11 }}
+              stroke="var(--muted-foreground)"
+              tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}
               axisLine={false}
               tickLine={false}
               tickFormatter={(v) => formatCompact(v)}
@@ -132,14 +112,14 @@ export function DailyViewsCard({ data }: DailyViewsCardProps) {
                 if (active && payload && payload.length) {
                   const item = payload[0].payload;
                   return (
-                    <div className="bg-zinc-900/95 border border-zinc-700/80 text-xs p-3 rounded-xl shadow-2xl backdrop-blur-md min-w-[140px]">
-                      <div className="font-bold text-white border-b border-zinc-800 pb-1 mb-1.5">
+                    <div className="bg-muted/95 border border-border/80 text-xs p-3 rounded-xl shadow-none backdrop-blur-md min-w-[140px]">
+                      <div className="font-bold text-foreground border-b border-border pb-1 mb-1.5">
                         วัน{item.dayShortTH}
                       </div>
-                      <div className="text-cyan-400 font-semibold">
+                      <div className="text-primary font-semibold">
                         ยอดวิวเฉลี่ย: {Number(item.avgViews).toLocaleString()}
                       </div>
-                      <div className="text-zinc-400 text-[11px] mt-0.5">
+                      <div className="text-muted-foreground text-[11px] mt-0.5">
                         จำนวนคลิป: {item.videoCount} คลิป
                       </div>
                     </div>
@@ -150,6 +130,7 @@ export function DailyViewsCard({ data }: DailyViewsCardProps) {
             />
 
             <Bar
+              isAnimationActive={false}
               dataKey="avgViews"
               radius={[8, 8, 0, 0]}
               maxBarSize={48}
@@ -160,7 +141,7 @@ export function DailyViewsCard({ data }: DailyViewsCardProps) {
                 return (
                   <Cell
                     key={`day-bar-${index}`}
-                    fill={isMax ? "url(#peakDayGrad)" : "url(#normalDayGrad)"}
+                    fill={isMax ? "var(--chart-1)" : "var(--chart-5)"}
                   />
                 );
               })}

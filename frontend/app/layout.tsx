@@ -1,20 +1,21 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Anuphan, Manrope } from "next/font/google";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
+const bodyFont = Anuphan({
+  variable: "--font-body",
+  subsets: ["thai", "latin"],
+  display: "swap",
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const displayFont = Manrope({
+  variable: "--font-manrope",
   subsets: ["latin"],
 });
 
 export const metadata: Metadata = {
-  title: "TikTok Analytics Dashboard",
-  description: "Real-time TikTok Channel & Video Analytics Dashboard",
+  title: "TikTok Analytic — สถิติช่องเจออเดย์",
+  description: "รายงานผู้ติดตาม ผลตอบรับของคลิป และช่วงเวลาเผยแพร่ของช่องเจออเดย์ จากข้อมูลที่บันทึกไว้",
 };
 
 export default function RootLayout({
@@ -24,13 +25,14 @@ export default function RootLayout({
 }>) {
   return (
     <html
-      lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} dark h-full antialiased`}
+      lang="th"
+      className={`${bodyFont.variable} ${displayFont.variable} h-full antialiased`}
     >
       <head>
         <meta name="referrer" content="no-referrer" />
       </head>
       <body className="min-h-full flex flex-col bg-background text-foreground">
+        <a href="#main-content" className="skip-link">ข้ามไปยังเนื้อหา</a>
         {children}
       </body>
     </html>

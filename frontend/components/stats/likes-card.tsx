@@ -26,9 +26,7 @@ export function LikesCard({
       fromValueText={fromValueText}
       sparklineData={sparklineData}
       icon={Heart}
-      iconBgColor="bg-pink-500/15 border-pink-500/30"
-      iconColor="text-pink-400"
-      sparklineColor="#f43f5e"
+      sparklineColor="var(--chart-3)"
     />
   );
 }

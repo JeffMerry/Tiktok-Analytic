@@ -26,9 +26,7 @@ export function FollowersCard({
       fromValueText={fromValueText}
       sparklineData={sparklineData}
       icon={Users}
-      iconBgColor="bg-blue-500/15 border-blue-500/30"
-      iconColor="text-blue-400"
-      sparklineColor="#38bdf8"
+      sparklineColor="var(--chart-2)"
     />
   );
 }

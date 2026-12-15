@@ -1,187 +1,25 @@
 "use client";
-
-import React, { useState, useMemo } from "react";
-import { LayoutGrid, Info } from "lucide-react";
-
+import { useMemo, useState } from "react";
 export interface HeatmapDayRow {
-  dayIndex: number;
-  dayName: string;
-  dayNameTH: string;
-  dayShortTH: string;
-  dateLabel?: string;
-  hours: Array<{
-    hour: number;
-    label: string;
-    views: number;
-    engagement: number;
-    videoCount: number;
-    intensity: number;
-  }>;
+ dayIndex: number; dayName: string; dayNameTH: string; dayShortTH: string; dateLabel?: string;
+ hours: Array<{ hour: number; label: string; views: number; engagement: number; videoCount: number; intensity: number }>;
 }
-
-interface TimeSlotsHeatmapCardProps {
-  data?: HeatmapDayRow[];
-}
-
-function getHeatmapColor(intensity: number): string {
-  if (intensity <= 0) return "#121927"; // Empty Dark Blue
-  if (intensity < 0.15) return "#1e3050";
-  if (intensity < 0.3) return "#1d4ed8"; // Royal Blue
-  if (intensity < 0.45) return "#0284c7"; // Sky Blue
-  if (intensity < 0.6) return "#06b6d4"; // Cyan
-  if (intensity < 0.75) return "#10b981"; // Emerald
-  if (intensity < 0.88) return "#a3e635"; // Lime
-  return "#facc15"; // Peak Yellow
-}
-
-export function TimeSlotsHeatmapCard({ data }: TimeSlotsHeatmapCardProps) {
-  const [metricFilter, setMetricFilter] = useState("views");
-  const [hoveredCell, setHoveredCell] = useState<{
-    day: string;
-    hour: string;
-    views: number;
-    er: number;
-    count: number;
-  } | null>(null);
-
-  const rows: HeatmapDayRow[] = useMemo(() => data ?? [], [data]);
-
-  return (
-    <div className="w-full bg-[#10131a] border border-zinc-800/80 rounded-2xl p-5 sm:p-6 text-zinc-100 shadow-xl overflow-hidden flex flex-col justify-between">
-      {/* Header & Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-5">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-teal-500/15 border border-teal-500/30 flex items-center justify-center text-teal-400 shrink-0">
-            <LayoutGrid className="w-5 h-5" />
-          </div>
-          <div>
-            <h3 className="text-base font-bold text-white tracking-wide">
-              Heatmap สถิติช่วงเวลาทั้งหมด
-            </h3>
-            <p className="text-xs text-zinc-400 mt-0.5">
-              แสดงความหนาแน่นของยอดวิวในแต่ละวันและช่วงเวลา
-            </p>
-          </div>
-        </div>
-
-        {/* Legend & Filter Controls */}
-        <div className="flex items-center gap-4 flex-wrap self-start lg:self-auto text-xs">
-          {/* Color Scale Legend */}
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] text-zinc-400 font-medium">น้อย</span>
-            <div className="w-28 h-2.5 rounded-full bg-gradient-to-r from-[#1d4ed8] via-[#06b6d4] via-[#10b981] to-[#facc15] shadow-sm" />
-            <span className="text-[11px] text-zinc-300 font-semibold">มาก</span>
-          </div>
-
-          {/* Metric Selector */}
-          <select
-            value={metricFilter}
-            onChange={(e) => setMetricFilter(e.target.value)}
-            className="bg-zinc-900/90 border border-zinc-800 text-zinc-300 text-xs rounded-xl px-3 py-1.5 font-medium outline-none cursor-pointer"
-          >
-            <option value="views">ยอดวิว</option>
-            <option value="engagement">การมีส่วนร่วม</option>
-          </select>
-
-          {/* Period Selector */}
-          <select
-            className="bg-zinc-900/90 border border-zinc-800 text-zinc-300 text-xs rounded-xl px-3 py-1.5 font-medium outline-none cursor-pointer"
-          >
-            <option>30 วันล่าสุด</option>
-            <option>7 วันล่าสุด</option>
-            <option>90 วันล่าสุด</option>
-          </select>
-        </div>
-      </div>
-
-      {/* Heatmap Grid Matrix */}
-      <div className="w-full overflow-x-auto pb-2">
-        <div className="min-w-[760px]">
-          {/* Table Header: Hour Numbers (00 - 23) */}
-          <div className="grid grid-cols-[90px_repeat(24,1fr)] gap-1 mb-1.5 text-center text-[10.5px] font-medium text-zinc-400">
-            <div className="text-left pl-2 font-semibold text-zinc-400">วัน / เวลา</div>
-            {Array.from({ length: 24 }, (_, h) => (
-              <div key={`h-head-${h}`} className="truncate">
-                {h.toString().padStart(2, "0")}
-              </div>
-            ))}
-          </div>
-
-          {/* Table Body: 7 Days Rows */}
-          <div className="space-y-1">
-            {rows.map((row, rIdx) => (
-              <div
-                key={`row-${rIdx}`}
-                className="grid grid-cols-[90px_repeat(24,1fr)] gap-1 items-center"
-              >
-                {/* Day Header Label */}
-                <div className="flex items-center justify-between pr-2 text-xs font-semibold text-zinc-200 select-none">
-                  <span>{row.dayShortTH}</span>
-                  {row.dateLabel && (
-                    <span className="text-[10px] text-zinc-400 font-normal">
-                      {row.dateLabel}
-                    </span>
-                  )}
-                </div>
-
-                {/* 24 Hour Color Cells */}
-                {row.hours.map((cell, cIdx) => {
-                  const cellColor = getHeatmapColor(cell.intensity);
-                  return (
-                    <div
-                      key={`cell-${rIdx}-${cIdx}`}
-                      onMouseEnter={() =>
-                        setHoveredCell({
-                          day: row.dayShortTH,
-                          hour: cell.label,
-                          views: cell.views,
-                          er: cell.engagement,
-                          count: cell.videoCount,
-                        })
-                      }
-                      style={{ backgroundColor: cellColor }}
-                      className="h-7 sm:h-8 rounded-md cursor-pointer transition-colors duration-75 hover:brightness-130 hover:ring-2 hover:ring-white/90 shadow-sm"
-                      title={`วัน${row.dayShortTH} เวลา ${cell.label} น. • ${cell.views.toLocaleString()} Views`}
-                    />
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Permanent Fixed-Height Status Footer (No Layout Shift) */}
-      <div className="mt-4 pt-3 border-t border-zinc-800/80 min-h-[44px] flex items-center justify-between text-xs text-zinc-300">
-        {hoveredCell ? (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between w-full gap-2 transition-all">
-            <div className="flex items-center gap-2 font-semibold">
-              <span className="h-2 w-2 rounded-full bg-cyan-400 animate-pulse" />
-              <span className="text-cyan-400">วัน{hoveredCell.day}</span>
-              <span className="text-zinc-200">ช่วงเวลา {hoveredCell.hour} น.</span>
-            </div>
-            <div className="flex items-center gap-4 text-zinc-400">
-              <span>
-                ยอดวิวเฉลี่ย:{" "}
-                <strong className="text-white font-bold">
-                  {hoveredCell.views.toLocaleString()}
-                </strong>
-              </span>
-              <span>
-                ER:{" "}
-                <strong className="text-purple-400 font-bold">
-                  {hoveredCell.er}%
-                </strong>
-              </span>
-            </div>
-          </div>
-        ) : (
-          <div className="flex items-center gap-2 text-zinc-400 text-[11.5px]">
-            <Info className="w-3.5 h-3.5 text-zinc-400" />
-            <span>เลื่อนเมาส์ไปชี้ที่ช่องเวลาเพื่อดูสถิติยอดวิวและอัตราการมีส่วนร่วมอย่างละเอียด</span>
-          </div>
-        )}
-      </div>
-    </div>
-  );
+const shades = ["#263445","#2D3D60","#3C5180","#526CA1","#6F89BD","#8FA6D5","#B1C3EA","#DBE5FF"];
+export function TimeSlotsHeatmapCard({ data = [] }: { data?: HeatmapDayRow[] }) {
+ const [metric,setMetric] = useState<"views"|"engagement">("views");
+ const [selected,setSelected] = useState<{ day: string; cell: HeatmapDayRow["hours"][number] }|null>(null);
+ const maximum = useMemo(()=>Math.max(...data.flatMap(row=>row.hours.map(c=>c[metric])),1),[data,metric]);
+ return <section className="overflow-hidden rounded-[20px] border border-border bg-card p-5 sm:p-6">
+   <div className="mb-6 flex flex-wrap items-start justify-between gap-4"><div><h2 className="text-base font-semibold">วันและเวลาโพสต์</h2><p className="mt-1 text-sm text-muted-foreground">สีสว่างแสดงค่าเฉลี่ยสูง ช่องที่ไม่มีคลิปใช้สีเทา</p></div>
+     <select aria-label="สถิติในแผนภูมิวันและเวลา" value={metric} onChange={e=>setMetric(e.target.value as typeof metric)} className="rounded-lg border border-border bg-card px-3 py-2 text-xs"><option value="views">ยอดวิวเฉลี่ย</option><option value="engagement">การมีส่วนร่วมเฉลี่ย</option></select>
+   </div>
+   {data.length===0 ? <p className="py-8 text-sm text-muted-foreground">ยังไม่มีข้อมูลช่วงเวลาโพสต์</p> : <div className="overflow-x-auto pb-3"><div className="min-w-[760px]">
+     <div className="mb-2 grid grid-cols-[64px_repeat(24,1fr)] gap-1 text-center text-[10px] text-muted-foreground"><span className="text-left">เวลาไทย</span>{Array.from({length:24},(_,h)=><span key={h}>{String(h).padStart(2,"0")}</span>)}</div>
+     <div className="space-y-1">{data.map(row=><div key={row.dayIndex} className="grid grid-cols-[64px_repeat(24,1fr)] items-center gap-1"><span className="text-xs font-medium">{row.dayShortTH}</span>
+       {row.hours.map(cell=><button key={cell.hour} type="button" onMouseEnter={()=>setSelected({day:row.dayNameTH,cell})} onFocus={()=>setSelected({day:row.dayNameTH,cell})} onClick={()=>setSelected({day:row.dayNameTH,cell})}
+         aria-label={`${row.dayNameTH} ${cell.label} น. ${cell.videoCount} คลิป ยอดวิวเฉลี่ย ${cell.views.toLocaleString("th-TH")} การมีส่วนร่วม ${cell.engagement}%`}
+         style={{background: shades[cell.videoCount===0 ? 0 : Math.max(1,Math.ceil(cell[metric]/maximum*7))]}} className="h-8 rounded-md hover:ring-2 hover:ring-primary/50"/>)}</div>)}</div>
+   </div></div>}
+   <div className="mt-4 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4 text-xs"><p className="min-h-5 text-muted-foreground" aria-live="polite">{selected ? `${selected.day} ${selected.cell.label} น. • ${selected.cell.videoCount} คลิป • เฉลี่ย ${selected.cell.views.toLocaleString("th-TH")} วิว • ER ${selected.cell.engagement}%` : "เลือกช่องเวลาเพื่อดูรายละเอียด เลื่อนตารางด้านข้างเพื่อดูครบ 24 ชั่วโมง"}</p><div className="flex items-center gap-2 text-[10px] text-muted-foreground"><span>น้อย</span><div className="flex gap-0.5">{shades.map(c=><span key={c} className="h-2.5 w-3 rounded-sm" style={{background:c}}/>)}</div><span>มาก</span></div></div>
+ </section>;
 }

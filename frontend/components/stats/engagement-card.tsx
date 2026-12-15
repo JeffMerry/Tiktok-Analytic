@@ -26,9 +26,7 @@ export function EngagementCard({
       fromValueText={fromValueText}
       sparklineData={sparklineData}
       icon={Zap}
-      iconBgColor="bg-purple-500/15 border-purple-500/30"
-      iconColor="text-purple-400"
-      sparklineColor="#a855f7"
+      sparklineColor="var(--chart-4)"
     />
   );
 }

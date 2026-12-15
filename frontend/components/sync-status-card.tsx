@@ -27,20 +27,22 @@ export function SyncStatusCard({ status }: { status: ChannelSyncStatus | null })
     running: "งานก่อนหน้าหยุดทำงาน", succeeded: "อัปเดตชุดข้อมูลสำเร็จ", partial: "อัปเดตสำเร็จบางส่วน", failed: "อัปเดตไม่สำเร็จ",
   }[run.status];
   return (
-    <section aria-label="สถานะการอัปเดตข้อมูล" aria-live="polite" className="rounded-xl border border-zinc-800 bg-[#10131a] p-4 text-xs text-zinc-400">
+    <section aria-label="สถานะการอัปเดตข้อมูล" aria-live="polite" className="border-t border-border pt-6 text-xs leading-relaxed text-muted-foreground">
       <div className="flex flex-wrap justify-between gap-2">
-        <p className={`font-semibold ${status?.running ? "text-blue-400" : run?.status === "succeeded" ? "text-emerald-400" : "text-amber-400"}`}>
+        <p className={`font-medium ${status?.running ? "text-primary" : run?.status === "succeeded" ? "text-success" : "text-warning"}`}>
           {status ? label : "ยังตรวจสถานะการอัปเดตไม่ได้"}
         </p>
         <p>สำเร็จล่าสุด: {dateTime(status?.lastSuccessfulAt ?? null)} (เวลาไทย)</p>
       </div>
-      {run && <p className="mt-2">เริ่ม {dateTime(run.started_at)}{run.finished_at ? ` · จบ ${dateTime(run.finished_at)}` : ""} · บันทึก {run.videos_processed.toLocaleString()} คลิป · {run.pages_processed} หน้า · {run.api_requests} คำขอ</p>}
-      {run?.error_message && <p className="mt-2 text-amber-400">{run.error_message}</p>}
+      {run?.error_message && <p className="mt-2 text-warning">{run.error_message}</p>}
+      <details className="mt-2"><summary className="min-h-11 w-fit py-3 text-muted-foreground hover:text-primary">รายละเอียดการอัปเดต</summary>
+      {run && <p className="mt-2 leading-relaxed">เริ่ม {dateTime(run.started_at)}{run.finished_at ? ` · จบ ${dateTime(run.finished_at)}` : ""} · บันทึก {run.videos_processed.toLocaleString()} คลิป · {run.pages_processed} หน้า · {run.api_requests} คำขอ</p>}
       {status && <p className="mt-2">
         {status.scheduler.mode === "internal" ? "อัปเดตอัตโนมัติในระบบตามเวลาที่ตั้งไว้ (เวลาไทย)" : status.scheduler.mode === "external" ? "ใช้บริการตั้งเวลาภายนอก (ยังไม่ยืนยันการตั้งเวลา)" : "ปิดการอัปเดตอัตโนมัติ"}
         {" · "}สแกนถึงคลิปเก่าสุดล่าสุด: {dateTime(status.lastFullScanAt)}
         {status.olderScanPending ? " · ยังมีคลิปเก่ารอรอบถัดไป" : ""}
       </p>}
+      </details>
     </section>
   );
 }

@@ -27,9 +27,7 @@ export function ViewsCard({
       fromValueText={fromValueText}
       sparklineData={sparklineData}
       icon={Play}
-      iconBgColor="bg-cyan-500/15 border-cyan-500/30"
-      iconColor="text-cyan-400"
-      sparklineColor="#22d3ee"
+      sparklineColor="var(--chart-1)"
     />
   );
 }

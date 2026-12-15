@@ -22,30 +22,30 @@ interface InteractionBreakdownCardProps {
 }
 
 export function InteractionBreakdownCard({ data }: InteractionBreakdownCardProps) {
-  const likes = data?.totalLikes ?? 21310000;
-  const comments = data?.totalComments ?? 450000;
-  const shares = data?.totalShares ?? 320000;
-  const engagementRate = data?.engagementRate ?? 8.42;
+  const likes = data?.totalLikes ?? 0;
+  const comments = data?.totalComments ?? 0;
+  const shares = data?.totalShares ?? 0;
+  const engagementRate = data?.engagementRate ?? 0;
 
   const totalInteractions = useMemo(() => likes + comments + shares, [likes, comments, shares]);
 
   const chartData = useMemo(() => {
     return [
-      { name: "ไลก์", value: likes, color: "#f43f5e", icon: Heart },         // Rose/Pink
-      { name: "คอมเมนต์", value: comments, color: "#38bdf8", icon: MessageCircle }, // Sky Blue
-      { name: "แชร์", value: shares, color: "#8b5cf6", icon: Share2 },       // Purple
+      { name: "ไลก์", value: likes, color: "var(--chart-3)", icon: Heart },         // Rose/Pink
+      { name: "คอมเมนต์", value: comments, color: "var(--chart-1)", icon: MessageCircle }, // Sky Blue
+      { name: "แชร์", value: shares, color: "var(--chart-2)", icon: Share2 },       // Purple
     ];
   }, [likes, comments, shares]);
 
   return (
-    <div className="w-full bg-[#10131a] border border-zinc-800/80 rounded-2xl p-5 text-zinc-100 shadow-xl">
+    <div className="w-full bg-card border border-border/80 rounded-2xl p-5 text-foreground shadow-none">
       {/* Header */}
-      <h3 className="text-base font-bold text-white tracking-wide mb-3">
-        Engagement Breakdown
+      <h3 className="text-base font-bold text-foreground tracking-wide mb-3">
+        สัดส่วนการมีส่วนร่วม
       </h3>
 
       {/* Donut Chart & Breakdown Stats */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-6 py-2">
+      <div className="flex flex-col min-[1600px]:flex-row items-center justify-between gap-6 py-2">
         {/* Donut Chart with Center Engagement Rate */}
         <div className="relative w-44 h-44 shrink-0 flex items-center justify-center">
           <ResponsiveContainer width="100%" height="100%">
@@ -58,6 +58,7 @@ export function InteractionBreakdownCard({ data }: InteractionBreakdownCardProps
                 outerRadius={72}
                 paddingAngle={4}
                 dataKey="value"
+                isAnimationActive={false}
                 stroke="none"
               >
                 {chartData.map((entry, index) => (
@@ -72,7 +73,7 @@ export function InteractionBreakdownCard({ data }: InteractionBreakdownCardProps
                       ? ((Number(item.value) / totalInteractions) * 100).toFixed(1) 
                       : "0";
                     return (
-                      <div className="bg-zinc-900 border border-zinc-800 text-xs px-3 py-1.5 rounded-lg shadow-xl text-white">
+                      <div className="bg-muted border border-border text-xs px-3 py-1.5 rounded-lg shadow-none text-foreground">
                         <span className="font-semibold" style={{ color: item.payload.color }}>
                           {item.name}:
                         </span>{" "}
@@ -88,10 +89,10 @@ export function InteractionBreakdownCard({ data }: InteractionBreakdownCardProps
 
           {/* Center Label (Engagement Rate %) */}
           <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
-            <span className="text-xl sm:text-2xl font-black text-white tracking-tight">
+            <span className="font-display text-xl sm:text-2xl font-extrabold text-foreground tracking-tight">
               {engagementRate.toFixed(2)}%
             </span>
-            <span className="text-[10px] text-zinc-400 font-medium -mt-0.5">
+            <span className="text-[10px] text-muted-foreground font-medium -mt-0.5">
               Engagement Rate
             </span>
           </div>
@@ -108,21 +109,21 @@ export function InteractionBreakdownCard({ data }: InteractionBreakdownCardProps
             return (
               <div
                 key={item.name}
-                className="flex items-center justify-between p-2 rounded-xl transition-colors hover:bg-zinc-900/40"
+                className="flex items-center justify-between p-2 rounded-xl transition-colors hover:bg-muted/40"
               >
                 <div className="flex items-center gap-3">
                   <div
                     className="w-8 h-8 rounded-full flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: `${item.color}20` }}
+                    style={{ backgroundColor: `color-mix(in srgb, ${item.color} 14%, transparent)` }}
                   >
                     <Icon className="w-4 h-4 fill-current" style={{ color: item.color }} />
                   </div>
-                  <span className="text-sm font-semibold text-zinc-200">
+                  <span className="text-sm font-semibold text-foreground">
                     {item.name}
                   </span>
                 </div>
                 <div className="text-right">
-                  <span className="text-sm sm:text-base font-bold text-white">
+                  <span className="text-sm sm:text-base font-bold text-foreground">
                     {percentage}%
                   </span>
                 </div>

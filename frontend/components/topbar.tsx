@@ -1,32 +1,9 @@
-"use client";
-
 import { ReactNode } from "react";
-import { Music2 } from "lucide-react";
-
-interface TopbarProps {
-  // Left side content (Title, Subtitle, Search bar, etc.)
-  children?: ReactNode;
-  // Right side content (Filter buttons, actions, etc.)
-  rightContent?: ReactNode;
-}
-
-export function Topbar({ children, rightContent }: TopbarProps) {
-  return (
-    <header className="flex flex-col gap-4 border-b border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-8">
-      {/* Left side */}
-      <div className="flex items-center gap-3">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-foreground text-background lg:hidden">
-          <Music2 className="h-4 w-4" />
-        </div>
-        {children}
-      </div>
-
-      {/* Right side */}
-      {rightContent && (
-        <div className="flex items-center gap-3">
-          {rightContent}
-        </div>
-      )}
-    </header>
-  );
+export function Topbar({ children, rightContent }: { children?: ReactNode; rightContent?: ReactNode }) {
+  return <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-card/60 px-4 py-6 sm:px-6 lg:px-10">
+    <div className="flex min-w-0 items-center gap-3">
+      {children ?? <div><h1 className="page-title">คลังวิดีโอ</h1><p className="mt-1 text-sm text-muted-foreground">เรียงตามยอดวิวสะสม</p></div>}
+    </div>
+    {rightContent && <div className="flex items-center gap-3">{rightContent}</div>}
+  </header>;
 }

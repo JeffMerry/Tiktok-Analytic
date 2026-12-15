@@ -3,26 +3,17 @@
 import { useEffect, useState, useCallback, useRef} from "react";
 import { Sidebar } from "@/components/sidebar";
 import { Topbar } from "@/components/topbar";
-import { StatCardsGrid, ChannelOverviewData } from "@/components/stats/stat-cards-grid";
-import { GrowthChartCard, GrowthData } from "@/components/stats/growth-chart-card";
-import { TopVideosCard, TopVideoItem } from "@/components/stats/top-videos-card";
-import { QuickBenchmarksCard } from "@/components/stats/quick-benchmarks-card";
-import { InteractionBreakdownCard } from "@/components/stats/interaction-breakdown-card";
 import { API_BASE_URL } from "@/lib/config";
 import { SyncStatusCard, ChannelSyncStatus } from "@/components/sync-status-card";
 import { AdminSyncDialog } from "@/components/admin-sync-dialog";
+import { OverviewDashboard, OverviewReport } from "@/components/overview-dashboard";
 import { canSendAdminToken } from "@/lib/admin-auth";
+import { LoadError } from "@/components/load-error";
 
-function formatNumber(num: number): string {
-  if (num >= 1_000_000) return (num / 1_000_000).toFixed(2) + "M";
-  if (num >= 1_000) return (num / 1_000).toFixed(1) + "K";
-  return num.toString();
-}
+const STATUS_UNAVAILABLE_NOTICE = "อ่านสถานะการอัปเดตไม่ได้ ข้อมูลรายงานยังแสดงได้ตามปกติ";
 
 export default function Page() {
-  const [data, setData] = useState<ChannelOverviewData | null>(null);
-  const [growthData, setGrowthData] = useState<GrowthData | null>(null);
-  const [topVideos, setTopVideos] = useState<TopVideoItem[]>([]);
+  const [data, setData] = useState<OverviewReport | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [refreshSuccess, setRefreshSuccess] = useState<boolean>(false);
@@ -46,7 +37,6 @@ export default function Page() {
       } else {
         setLoading(true);
       }
-      setError(null);
       let manualSucceeded = false;
 
       // หากเป็นการรีเฟรชข้อมูลแบบกดเอง (Manual Refresh)
@@ -73,94 +63,31 @@ export default function Page() {
         }
       }
       const days = Number.parseInt(selectedPeriod, 10);
-      const [channelRes, videosRes, growthRes, statusRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/analytics/channel/jjayallday?days=${days}`, { signal }),
-        fetch(`${API_BASE_URL}/analytics/videos/jjayallday?sortBy=views_count&order=DESC&limit=5`, { signal }),
-        fetch(`${API_BASE_URL}/analytics/growth/jjayallday?days=${days}`, { signal }),
-        fetch(`${API_BASE_URL}/sync/jjayallday`, { signal }),
+      const [channelRes, statusResult] = await Promise.all([
+        fetch(`${API_BASE_URL}/analytics/overview/jjayallday?days=${days}`, { signal }),
+        fetch(`${API_BASE_URL}/sync/jjayallday`, { signal })
+          .then(response => response.ok ? response.json() : null).catch(() => null),
       ]);
-
+      const channelResult = await channelRes.json();
       if (signal?.aborted || currentRequest !== requestId.current) return;
-      if (!growthRes.ok || !videosRes.ok) throw new Error("ไม่สามารถโหลดข้อมูลวิเคราะห์ได้ครบ กรุณาลองอีกครั้ง");
-      if (!channelRes.ok) {
-        throw new Error("ไม่สามารถดึงข้อมูลจากระบบได้");
+      if (!channelRes.ok || !channelResult.data?.period || !channelResult.data?.quality) {
+        throw new Error(channelResult.message || "ข้อมูลภาพรวมไม่ครบ กรุณาลองโหลดใหม่");
       }
-
-      const [channelResult, videosResult, growthResult, statusResult] = await Promise.all([
-        channelRes.json(), videosRes.json(), growthRes.json(), statusRes.ok ? statusRes.json() : null,
-      ]);
-      if (signal?.aborted || currentRequest !== requestId.current) return;
-      if (!growthResult.data || !Array.isArray(videosResult.data)) throw new Error("ข้อมูลวิเคราะห์ไม่ครบถ้วน");
-      if (channelResult.data) {
-        setData(channelResult.data);
-      } else {
-        throw new Error(channelResult.message || "ไม่พบข้อมูลในระบบ");
-      }
-
-      if (videosRes.ok) {
-        if (videosResult.data && Array.isArray(videosResult.data)) {
-          const mapped: TopVideoItem[] = videosResult.data.map((video: import("@/src/services/api").VideoItem, index: number) => {
-            const views = Number(video.views_count || 0);
-            const likes = Number(video.likes_count || 0)
-            const comments = Number(video.comments_count || 0);
-            const shares = Number(video.shares_count || 0);
-            const er = Number(video.engagement_rate || 0);
-
-            const postedDate = video.posted_at ? new Date(video.posted_at) : new Date();
-            const dateFormatted = postedDate.toLocaleDateString("en-US", {
-              timeZone: "Asia/Bangkok",
-              month: "short",
-              day: "numeric",
-              year: "numeric",
-            });
-            const timeFormatted = postedDate.toLocaleTimeString("en-US", {
-              timeZone: "Asia/Bangkok",
-              hour: "numeric",
-              minute: "2-digit",
-              hour12: true,
-            });
-
-            const durSec = typeof video.duration === "number" ? video.duration : parseInt(video.duration) || 0;
-            const durMins = Math.floor(durSec / 60);
-             const durRemSec = durSec % 60;
-            const durationFormatted = `${durMins.toString().padStart(2, "0")}:${durRemSec.toString().padStart(2, "0")}`;
-            return {
-              id: video.tiktok_video_id || String(index + 1),
-              rank: index + 1,
-              title: video.caption || "Untitled Video",
-              thumbnail: video.cover_url || `https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&h=350&q=80`,
-              duration: durationFormatted !== "00:00" ? durationFormatted : "01:00",
-              date: dateFormatted,
-              postedTime: timeFormatted,
-              views: views,
-              viewsFormatted: formatNumber(views),
-              likes: formatNumber(likes),
-              comments: formatNumber(comments),
-              shares: formatNumber(shares),
-              engagementRate: `${er.toFixed(2)}%`,
-            };
-          });
-          setTopVideos(mapped);
-        }
-      }
-
-      if (growthRes.ok) {
-        if (growthResult.data) {
-          setGrowthData(growthResult.data);
-        }
-      }
+      setData(channelResult.data);
+      setError(null);
 
       setSyncStatus(statusResult?.data ?? null);
-      if (!statusRes.ok) setSyncNotice("ตรวจสถานะ sync ไม่สำเร็จ กรุณาตรวจ migration ของฐานข้อมูล");
+      setSyncNotice(current => !statusResult ? STATUS_UNAVAILABLE_NOTICE
+        : current === STATUS_UNAVAILABLE_NOTICE ? null : current);
 
        if (isManualRefresh && manualSucceeded) {
         setRefreshSuccess(true);
         setTimeout(() => setRefreshSuccess(false), 2000);
       }
 
-    }catch (err: unknown) {
+    }catch {
       if (signal?.aborted || currentRequest !== requestId.current) return;
-      setError((err instanceof Error ? err.message : "") || "เกิดข้อผิดพลาดในการโหลดข้อมูล");
+      setError(`โหลดรายงาน ${Number.parseInt(selectedPeriod, 10)} วันไม่สำเร็จ กรุณาลองใหม่`);
     } finally {
       if (!signal?.aborted && currentRequest === requestId.current) {
         setLoading(false);
@@ -196,6 +123,9 @@ export default function Page() {
   }, [syncStatus?.running, syncStatus?.latestRun?.finished_at, fetchAnalytics]);
 
   const handlePeriodChange = (period: string) => {
+    if (period === selectedPeriod) return;
+    setLoading(true);
+    setError(null);
     setSelectedPeriod(period);
   };
 
@@ -206,63 +136,29 @@ export default function Page() {
         {/* Topbar */}
         <Topbar>
           <div>
-            <h1 className="text-lg font-semibold tracking-tight text-balance">
-              Overview
+            <h1 className="page-title">
+              ภาพรวมช่อง
             </h1>
-            <p className="text-sm text-muted-foreground">
-              ยอดสะสมปัจจุบัน · เปรียบเทียบตามช่วงวันที่เลือก (เวลาไทย)
-            </p>
           </div>
         </Topbar>
-        <main className="flex-1 space-y-6 px-4 py-5 sm:px-6 lg:px-8 pb-24 lg:pb-8">
-          {loading && (
-            <div className="flex h-40 items-center justify-center text-muted-foreground text-sm">
-              <span className="animate-pulse">กำลังโหลดข้อมูล...</span>
+        <main id="main-content" tabIndex={-1} className="flex-1 space-y-7 px-4 py-7 sm:px-6 lg:px-10 pb-24 lg:pb-8">
+          {loading && !data && (
+            <div role="status" className="flex h-40 items-center justify-center text-muted-foreground text-sm">
+              กำลังโหลดรายงาน…
             </div>
           )}
           {error && (
-            <div className="rounded-lg bg-destructive/10 p-4 text-destructive">
-              {error}
-            </div>
+            <LoadError message={data ? `${error} ข้อมูลที่แสดงยังเป็นรายงาน ${data.days} วันเดิม` : error}
+              onRetry={() => void fetchAnalytics()} retrying={loading} />
           )}
-          {syncNotice && <p role="status" className="rounded-lg border border-amber-500/30 p-3 text-sm text-amber-400">{syncNotice}</p>}
-          {!loading && data && (
+          {syncNotice && <p role="status" className="rounded-lg border border-amber-500/30 p-3 text-sm text-warning">{syncNotice}</p>}
+          {data && (
             <div className="space-y-6">
+              <OverviewDashboard data={data} selectedPeriod={selectedPeriod} onPeriodChange={handlePeriodChange}
+                isLoading={loading} isRefreshing={isRefreshing || syncStatus?.running === true} refreshSuccess={refreshSuccess}
+                onRefresh={() => adminToken.current ? void fetchAnalytics(true) : setAuthorizeOpen(true)} />
               <SyncStatusCard status={syncStatus} />
-              <StatCardsGrid
-                data={data}
-                selectedPeriod={selectedPeriod}
-                onPeriodChange={handlePeriodChange}
-                isRefreshing={isRefreshing || syncStatus?.running === true}
-                refreshSuccess={refreshSuccess}
-                onRefresh={() => adminToken.current ? void fetchAnalytics(true) : setAuthorizeOpen(true)}
-              />
-              {hasAdminToken && <button type="button" onClick={() => { adminToken.current = ""; setHasAdminToken(false); setSyncNotice("ล้างรหัสผู้ดูแลจากแท็บนี้แล้ว"); }} className="text-xs text-zinc-500 hover:text-zinc-300">ล้างรหัสผู้ดูแลจากแท็บนี้</button>}
-              
-              {/* Channel Growth Chart & 30-Day Growth Summary */}
-              <GrowthChartCard data={growthData} />
-
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
-                <TopVideosCard videos={topVideos} />
-                <div className="space-y-6">
-                  <InteractionBreakdownCard
-                    data={{
-                      totalLikes: data.metrics.totalLikes,
-                      totalComments: data.metrics.totalComments || 0,
-                      totalShares: data.metrics.totalShares || 0,
-                      engagementRate: data.metrics.avgEngagementRate || 0,
-                    }}
-                  />
-                  <QuickBenchmarksCard
-                    data={{
-                      avgViews: data.metrics.avgViewsPerVideo || 0,
-                      avgLikes: Math.round(data.metrics.totalLikes / (data.metrics.totalVideosTracked || 1)),
-                      avgComments: Math.round((data.metrics.totalComments || 0) / (data.metrics.totalVideosTracked || 1)),
-                      avgShares: Math.round((data.metrics.totalShares || 0) / (data.metrics.totalVideosTracked || 1)),
-                    }}
-                  />
-                </div>
-              </div>
+              {hasAdminToken && <button type="button" onClick={() => { adminToken.current = ""; setHasAdminToken(false); }} className="text-xs text-muted-foreground">ล้างรหัสผู้ดูแลจากแท็บนี้</button>}
             </div>
           )}
         </main>
