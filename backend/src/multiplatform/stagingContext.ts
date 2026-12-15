@@ -12,6 +12,7 @@ export type VerifiedStage = { identity: StageIdentity; query: DatabaseQuery; clo
 export async function openVerifiedStage(root: string, options: Options = {}): Promise<VerifiedStage> {
   let pool: Pool | undefined;
   let client: PoolClient | undefined;
+  let checkpoint = 'local artifacts';
   try {
     const runId = options.runId ?? process.env.STAGING_RUN_ID;
     const paths = resolveStagePaths(root, runId);
@@ -27,9 +28,11 @@ export async function openVerifiedStage(root: string, options: Options = {}): Pr
     const realRelative = path.relative(fs.realpathSync(paths.local), fs.realpathSync(archive));
     if (!realRelative || realRelative.startsWith('..') || path.isAbsolute(realRelative)) throw Error();
     if (createHash('sha256').update(fs.readFileSync(archive)).digest('hex') !== state.backupSha256) throw Error();
+    checkpoint = 'database connection';
     pool = (options.poolFactory ?? (config => new Pool(config)))({ host: '127.0.0.1', port: state.port, user: 'tiktok_staging', password: state.password, database: state.database, connectionTimeoutMillis: 10000, statement_timeout: 120000 });
     client = await pool.connect();
-    const actual = await client.query('SELECT current_database() AS database, inet_server_addr()::text AS host, inet_server_port() AS port');
+    checkpoint = 'live identity';
+    const actual = await client.query('SELECT current_database() AS database, host(inet_server_addr()) AS host, inet_server_port() AS port');
     if (actual.rows.length !== 1 || actual.rows[0].database !== state.database || actual.rows[0].port !== state.port || actual.rows[0].host !== '127.0.0.1') throw Error();
     const pinned = client, pinnedPool = pool;
     let closed = false;
@@ -41,6 +44,6 @@ export async function openVerifiedStage(root: string, options: Options = {}): Pr
   } catch {
     client?.release();
     if (pool) await pool.end().catch(() => {});
-    throw new Error('Staging verification failed; check local state, backup and restore identity');
+    throw new Error(`Staging verification failed at ${checkpoint}; check local state, backup and restore identity`);
   }
 }

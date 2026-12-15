@@ -1,13 +1,69 @@
 import path from 'path';
+import fs from 'fs';
 import { applyMigrations } from '../services/migrations';
 import { openVerifiedStage } from './stagingContext';
+import { resolveStagePaths } from './stagingPaths';
+import { importLegacyTikTok } from './importTikTok';
+import { legacyFingerprints, verifyLegacyTikTok } from './verifyTikTok';
+
+const stagingPolicyVersion = 'local-staging-parity-v1';
 
 export async function runCli(args: string[], root = path.resolve(__dirname, '../../..'), open = openVerifiedStage) {
-  if (args.length !== 1 || !['status', 'stage-migrate'].includes(args[0])) throw new Error('Usage: multiplatform status|stage-migrate');
+  const [command, option] = args;
+  const allowedOption = command==='stage-import' && ['--dry-run','--simulate-crash-before-checkpoint'].includes(option);
+  if (!['status','stage-migrate','stage-import','stage-verify'].includes(command) || args.length>2 || (option && !allowedOption)) throw new Error('Usage: multiplatform status|stage-migrate|stage-import [--dry-run|--simulate-crash-before-checkpoint]|stage-verify');
   const stage = await open(root);
   try {
-    const applied = args[0] === 'stage-migrate' ? await applyMigrations(stage.query) : undefined;
-    const report = { ...stage.identity, ...(applied ? { applied } : {}) };
+    const paths = resolveStagePaths(root,process.env.STAGING_RUN_ID);
+    const save = (name: string, value: unknown) => fs.writeFileSync(path.join(paths.stageRoot,name),JSON.stringify(value,null,2));
+    const sourceInstance = 'backup:'+stage.identity.backupSha256;
+    if (command==='stage-migrate') {
+      const before = await legacyFingerprints(stage.query);
+      const applied = await applyMigrations(stage.query);
+      const after = await legacyFingerprints(stage.query);
+      if (JSON.stringify(before)!==JSON.stringify(after)) throw new Error('Legacy fingerprint changed during migration');
+      // This profile grants local copy verification only. It is not a provider-rights decision for production.
+      await stage.query(`INSERT INTO analytics_v2.source_policy_versions
+        (provider,access_basis,policy_version,allowed_operations,effective_at,reviewed_at,reference)
+        VALUES('tiktok_rapidapi','legacy_backup',$1,'["import","verify"]',now(),now(),
+          'Local frozen backup parity rehearsal only; production source retention/access review remains required')
+        ON CONFLICT(provider,access_basis,policy_version) DO NOTHING`,[stagingPolicyVersion]);
+      save('multiplatform-migration-report.json',{...stage.identity,applied,legacyUnchanged:true,before,after});
+      const baseline = path.join(paths.stageRoot,'multiplatform-legacy-baseline.json');
+      if (!fs.existsSync(baseline)) save('multiplatform-legacy-baseline.json',before);
+      console.log(JSON.stringify({...stage.identity,applied,legacyUnchanged:true}));
+      return {applied};
+    }
+    if (command==='stage-import') {
+      const policy = await stage.query(`SELECT id FROM analytics_v2.source_policy_versions WHERE provider='tiktok_rapidapi' AND access_basis='legacy_backup' AND policy_version=$1`,[stagingPolicyVersion]);
+      if (!policy.rows.length) throw new Error('Run stage-migrate first');
+      const before = await legacyFingerprints(stage.query);
+      let fault = option==='--simulate-crash-before-checkpoint';
+      const query: typeof stage.query = async (sql,params) => {
+        if (fault && sql.startsWith('UPDATE analytics_v2.import_batches SET high_water')) { fault=false; throw new Error('Simulated checkpoint failure'); }
+        return stage.query(sql,params);
+      };
+      const result = await importLegacyTikTok(query,{sourceInstance,backupSha256:stage.identity.backupSha256,policyVersionId:policy.rows[0].id,dryRun:option==='--dry-run'});
+      const after = await legacyFingerprints(stage.query);
+      if (JSON.stringify(before)!==JSON.stringify(after)) throw new Error('Legacy fingerprint changed during import');
+      const report = {...stage.identity,sourceInstance,dryRun:option==='--dry-run',...result,legacyUnchanged:true};
+      save(option==='--dry-run'?'multiplatform-dry-run-report.json':'multiplatform-import-report.json',report);
+      console.log(JSON.stringify({dryRun:report.dryRun,migrated:report.migrated,unchanged:report.unchanged,rejected:report.rejected,legacyUnchanged:true}));
+      if (result.rejected.length) process.exitCode=1;
+      return report;
+    }
+    if (command==='stage-verify') {
+      const baseline = JSON.parse(fs.readFileSync(path.join(paths.stageRoot,'multiplatform-legacy-baseline.json'),'utf8'));
+      const report = await verifyLegacyTikTok(stage.query,sourceInstance);
+      if (JSON.stringify(baseline)!==JSON.stringify(await legacyFingerprints(stage.query))) {
+        report.mismatches.push({entity:'public',legacyId:sourceInstance,fields:['legacy_fingerprint_changed']}); report.passed=false;
+      }
+      save('multiplatform-verification-report.json',{...stage.identity,...report,legacyUnchanged:!report.mismatches.some(m=>m.entity==='public')});
+      console.log(JSON.stringify(report));
+      if (!report.passed) process.exitCode=1;
+      return report;
+    }
+    const report = { ...stage.identity };
     console.log(JSON.stringify(report));
     return report;
   } finally { await stage.close(); }
