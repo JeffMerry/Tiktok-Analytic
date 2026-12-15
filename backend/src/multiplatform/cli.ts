@@ -11,7 +11,7 @@ const stagingPolicyVersion = 'local-staging-parity-v1';
 export async function runCli(args: string[], root = path.resolve(__dirname, '../../..'), open = openVerifiedStage) {
   const [command, option] = args;
   const allowedOption = command==='stage-import' && ['--dry-run','--simulate-crash-before-checkpoint'].includes(option);
-  if (!['status','stage-migrate','stage-import','stage-verify'].includes(command) || args.length>2 || (option && !allowedOption)) throw new Error('Usage: multiplatform status|stage-migrate|stage-import [--dry-run|--simulate-crash-before-checkpoint]|stage-verify');
+  if (!['status','stage-migrate','stage-import','stage-verify','stage-cutover-rehearsal'].includes(command) || args.length>2 || (option && !allowedOption)) throw new Error('Usage: multiplatform status|stage-migrate|stage-import [--dry-run|--simulate-crash-before-checkpoint]|stage-verify|stage-cutover-rehearsal');
   const stage = await open(root);
   try {
     const paths = resolveStagePaths(root,process.env.STAGING_RUN_ID);
@@ -63,7 +63,21 @@ export async function runCli(args: string[], root = path.resolve(__dirname, '../
       if (!report.passed) process.exitCode=1;
       return report;
     }
-    const report = { ...stage.identity };
+    if (command==='stage-cutover-rehearsal') {
+      const gate = JSON.parse(fs.readFileSync(path.join(paths.stageRoot,'multiplatform-verification-report.json'),'utf8'));
+      if (gate.passed!==true || gate.database!==stage.identity.database || gate.backupSha256!==stage.identity.backupSha256) throw new Error('Staging parity gate has not passed');
+      const {runCutoverRehearsal} = await import('./cutover');
+      const report = await runCutoverRehearsal(stage.query);
+      save('multiplatform-cutover-report.json',{...stage.identity,...report,fixtureOnly:true});
+      console.log(JSON.stringify(report));
+      return report;
+    }
+    const verificationFile = path.join(paths.stageRoot,'multiplatform-verification-report.json');
+    const previous = fs.existsSync(verificationFile) ? JSON.parse(fs.readFileSync(verificationFile,'utf8')) : null;
+    const report = { ...stage.identity, ...(previous ? {capabilities:{
+      tiktokStagingParity:{passed:previous.passed===true && previous.database===stage.identity.database && previous.backupSha256===stage.identity.backupSha256 && !fs.existsSync(path.join(paths.stageRoot,'multiplatform-cutover-report.json')),verifiedAt:previous.verifiedAt},
+      productionWriter:'legacy', youtubeEnabled:false,
+    }} : {}) };
     console.log(JSON.stringify(report));
     return report;
   } finally { await stage.close(); }
