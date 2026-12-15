@@ -2,8 +2,13 @@ import { SyncStore } from './syncStore';
 import { normalizeUsername, SyncConfig } from './syncConfig';
 import { LeaseLostError, SyncError, SyncMode, SyncSource, TikTokProvider, VideoPage } from './syncTypes';
 
+export type PageCheckpoint = { cursor: string | null; complete: boolean; cooldownHours: number };
+export type RuntimeStore = Pick<SyncStore, 'requestStarted'|'saveProfile'|'saveVideo'|'pageSaved'|'cursorSaved'|'finish'|'status'> & {
+    acquire(username: string, source: SyncSource, mode: SyncMode): Promise<{id:string;state: import('./syncStore').SyncState}|null>;
+    savePageAtomic?(username: string, id: string, channelId: number, page: VideoPage, checkpoint: PageCheckpoint | undefined, pageKey: string): Promise<void>;
+};
 export class SyncService {
-    constructor(private store: SyncStore, private provider: TikTokProvider, readonly config: SyncConfig,
+    constructor(private store: RuntimeStore, private provider: TikTokProvider, readonly config: SyncConfig,
         private wait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms))) {}
 
     async run(value: unknown, source: SyncSource, mode: SyncMode) {
@@ -24,7 +29,7 @@ export class SyncService {
         return { accepted: true, skipped: false, runId: acquired.id };
     }
 
-    private async execute(username: string, mode: SyncMode, acquired: NonNullable<Awaited<ReturnType<SyncStore['acquire']>>>) {
+    private async execute(username: string, mode: SyncMode, acquired: NonNullable<Awaited<ReturnType<RuntimeStore['acquire']>>>) {
         const { id, state } = acquired;
         let profile = null;
         let error: { code: string; message: string } | undefined;
@@ -41,7 +46,17 @@ export class SyncService {
             };
             profile = await request(() => this.provider.profile(username));
             const channelId = await this.store.saveProfile(username, id, profile);
-            const savePage = async (page: VideoPage) => {
+            const savePage = async (page: VideoPage, checkpoint: PageCheckpoint | undefined, pageKey: string) => {
+                if (this.store.savePageAtomic) {
+                    const pageIds = new Set<string>();
+                    const unique = page.videos.filter(video => {
+                        if (seen.has(video.videoId) || pageIds.has(video.videoId)) return false;
+                        pageIds.add(video.videoId); return true;
+                    });
+                    await this.store.savePageAtomic(username, id, channelId, { ...page, videos: unique }, checkpoint, pageKey);
+                    unique.forEach(video => seen.add(video.videoId));
+                    return;
+                }
                 for (const video of page.videos) {
                     if (seen.has(video.videoId)) continue;
                     await this.store.saveVideo(username, id, channelId, video);
@@ -53,23 +68,26 @@ export class SyncService {
             latestNext = latest.nextCursor;
             // A nonempty public channel returning no clips is not a successful refresh.
             if (!latest.videos.length && profile.videoCount > 0) throw new SyncError('EMPTY_VIDEO_RESPONSE', 'ช่องมีคลิปแต่บริการ TikTok ไม่ส่งรายการคลิปกลับมา');
-            await savePage(latest);
+            const due = mode === 'backfill' || new Date(state.older_due_at).getTime() <= Date.now();
+            const firstCursor = state.older_cursor ?? (due ? latest.nextCursor : null);
+            const checkpoint = !latest.nextCursor ? {cursor: null, complete: true, cooldownHours: this.config.olderRefreshHours}
+                : firstCursor && !state.older_cursor ? {cursor: firstCursor, complete: false, cooldownHours: this.config.olderRefreshHours} : undefined;
+            await savePage(latest, checkpoint, 'latest:0');
             if (!latest.nextCursor) {
-                await this.store.cursorSaved(username, id, null, true, this.config.olderRefreshHours);
+                if (!this.store.savePageAtomic) await this.store.cursorSaved(username, id, null, true, this.config.olderRefreshHours);
             } else {
-                const due = mode === 'backfill' || new Date(state.older_due_at).getTime() <= Date.now();
                 let cursor = state.older_cursor ?? (due ? latest.nextCursor : null);
-                if (cursor && !state.older_cursor) await this.store.cursorSaved(username, id, cursor, false, this.config.olderRefreshHours);
+                if (!this.store.savePageAtomic && cursor && !state.older_cursor) await this.store.cursorSaved(username, id, cursor, false, this.config.olderRefreshHours);
                 const budget = mode === 'latest' ? 0 : mode === 'backfill' ? this.config.backfillPages : this.config.olderPages;
                 for (let pageNumber = 0; cursor && pageNumber < budget; pageNumber++) {
                     if (cursors.has(cursor)) throw new SyncError('INVALID_PAGINATION', 'บริการ TikTok ส่ง cursor ซ้ำ งานจะเริ่มรอบคลิปเก่าใหม่ในครั้งถัดไป');
                     cursors.add(cursor);
                     const page = await request(() => this.provider.posts(username, cursor!));
                     if (page.nextCursor && cursors.has(page.nextCursor)) throw new SyncError('INVALID_PAGINATION', 'บริการ TikTok ส่ง cursor ซ้ำ งานจะเริ่มรอบคลิปเก่าใหม่ในครั้งถัดไป');
-                    await savePage(page);
+                    await savePage(page, {cursor: page.nextCursor, complete: page.nextCursor === null, cooldownHours: this.config.olderRefreshHours}, 'older:' + cursor);
                     cursor = page.nextCursor;
                     // Persist a continuation only after the entire page is saved.
-                    await this.store.cursorSaved(username, id, cursor, cursor === null, this.config.olderRefreshHours);
+                    if (!this.store.savePageAtomic) await this.store.cursorSaved(username, id, cursor, cursor === null, this.config.olderRefreshHours);
                 }
             }
         } catch (cause) {

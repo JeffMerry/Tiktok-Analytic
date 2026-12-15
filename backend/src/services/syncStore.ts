@@ -14,11 +14,14 @@ export interface SyncState {
     last_daily_sync_date: Date | string | null;
 }
 
+export type LegacyFence = (query: DatabaseQuery, username: string, operation: 'acquire' | 'write') => Promise<void>;
+
 export class SyncStore {
-    constructor(private db: Database) {}
+    constructor(private db: Database, private fence?: LegacyFence) {}
 
     async acquire(username: string, source: SyncSource, mode: SyncMode) {
         return this.db.transaction(async query => {
+            await this.fence?.(query, username, 'acquire');
             const id = randomUUID();
             const date = reportingDate();
             const dailyDate = source === 'cron' || source === 'scheduler' ? date : null;
@@ -45,6 +48,7 @@ export class SyncStore {
 
     private async leased<T>(username: string, id: string, work: (query: DatabaseQuery) => Promise<T>): Promise<T> {
         return this.db.transaction(async query => {
+            await this.fence?.(query, username, 'write');
             // This row lock fences all writes, including a worker returning after its lease was replaced.
             const lease = await query(`UPDATE channel_sync_state SET lease_expires_at=clock_timestamp()+INTERVAL '2 minutes'
                 WHERE username=$1 AND active_run_id=$2 AND lease_expires_at>clock_timestamp() RETURNING username`, [username, id]);
