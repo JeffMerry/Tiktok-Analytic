@@ -40,7 +40,12 @@ test('tenant, creator, run and metric constraints are enforced by PostgreSQL', a
  const r=await run(a,'legacy_import'), r2=await run(a2,'legacy_import'), r3=await run(a,'sync');
  const statuses={views_count:'legacy_unknown',likes_count:'legacy_unknown',comments_count:'legacy_unknown',shares_count:'legacy_unknown',saves_count:'legacy_unknown'};
  const obs=(run:string,mode:string,key:string,value:string|null,status:object=statuses)=>id("INSERT INTO analytics_v2.publication_observations(workspace_id,account_id,publication_id,ingestion_run_id,run_mode,observation_key,observed_at,fetched_at,observation_time_basis,source_provider,access_basis,policy_version,views_count,metric_status) VALUES($1,$2,$3,$4,$5,$6,now(),now(),'legacy','fixture','legacy',$7,$8,$9) RETURNING id",[w,a,p,run,mode,key,policy,value,JSON.stringify(status)]);
- await obs(r,'legacy_import','null',null);
+ const nullableObservation=await obs(r,'legacy_import','null',null);
+ const publicationDefinitions={views_count:'v1',likes_count:'v1',comments_count:'v1',shares_count:'v1',saves_count:'v1'};
+ await assert.rejects(q('UPDATE analytics_v2.publication_observations SET metric_definitions=$1 WHERE id=$2',[JSON.stringify({...publicationDefinitions,unknown_count:'v1'}),nullableObservation]));
+ await assert.rejects(q('UPDATE analytics_v2.publication_observations SET metric_definitions=$1 WHERE id=$2',[JSON.stringify({...publicationDefinitions,views_count:'v2'}),nullableObservation]));
+ await assert.rejects(q("UPDATE analytics_v2.publication_observations SET metric_definitions='{}' WHERE id=$1",[nullableObservation]));
+ assert.deepEqual((await q('SELECT metric_definitions FROM analytics_v2.publication_observations WHERE id=$1',[nullableObservation])).rows[0].metric_definitions,publicationDefinitions);
  const large=await obs(r,'legacy_import','large','9007199254740993');
  assert.equal((await q('SELECT views_count::text AS value FROM analytics_v2.publication_observations WHERE id=$1',[large])).rows[0].value,'9007199254740993');
  await assert.rejects(obs(r,'legacy_import','null',null)); await assert.rejects(obs(r2,'legacy_import','bad-run',null)); await assert.rejects(obs(r3,'legacy_import','forged-mode',null)); await assert.rejects(obs(r3,'sync','live-unknown',null)); await assert.rejects(obs(r,'legacy_import','negative','-1')); await assert.rejects(obs(r,'legacy_import','no-status',null,{}));
@@ -55,6 +60,9 @@ test('tenant, creator, run and metric constraints are enforced by PostgreSQL', a
  const astat={audience_count:'legacy_unknown',views_count:'legacy_unknown',likes_count:'legacy_unknown',publications_count:'legacy_unknown'};
  await q("INSERT INTO analytics_v2.account_observations(workspace_id,account_id,ingestion_run_id,run_mode,observation_key,observed_at,fetched_at,observation_time_basis,source_provider,access_basis,policy_version,audience_kind,metric_status) VALUES($1,$2,$3,'legacy_import','daily',now(),now(),'legacy','fixture','legacy',$4,'followers',$5)",[w,a,r,policy,JSON.stringify(astat)]);
  await assert.rejects(q("INSERT INTO analytics_v2.account_observations(workspace_id,account_id,ingestion_run_id,run_mode,observation_key,observed_at,fetched_at,observation_time_basis,source_provider,access_basis,policy_version,audience_kind,metric_status) VALUES($1,$2,$3,'legacy_import','cross',now(),now(),'legacy','fixture','legacy',$4,'followers',$5)",[w,a,r2,policy,JSON.stringify(astat)]));
+ const accountDefinitions={audience_count:'v1',views_count:'v1',likes_count:'v1',publications_count:'v1'};
+ assert.deepEqual((await q('SELECT metric_definitions FROM analytics_v2.account_observations WHERE account_id=$1',[a])).rows[0].metric_definitions,accountDefinitions);
+ await assert.rejects(q('UPDATE analytics_v2.account_observations SET metric_definitions=$1 WHERE account_id=$2',[JSON.stringify({...accountDefinitions,audience_count:'v9'}),a]));
  await q("INSERT INTO analytics_v2.writer_ownership(workspace_id,account_id,writer) VALUES($1,$2,'legacy')",[w,a]);
  await assert.rejects(q("INSERT INTO analytics_v2.writer_ownership(workspace_id,account_id,writer) VALUES($1,$2,'v2')",[w,a]));
  } finally {await pg.close();}
