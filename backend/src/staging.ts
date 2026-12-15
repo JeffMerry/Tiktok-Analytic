@@ -13,14 +13,13 @@ import { readSyncConfig } from './services/syncConfig';
 import { applyMigrations } from './services/migrations';
 import { RateLimiter } from './services/security';
 import { followImage, imageHosts } from './services/imageProxy';
+import { resolveStagePaths, validateStageState, stagePort } from './multiplatform/stagingPaths';
 
 dotenv.config({ path: path.resolve(__dirname, '../.env'), quiet: true });
 const root = path.resolve(__dirname, '../..');
-const local = path.join(root, '.local');
-const stageRoot = path.join(local, 'staging-postgres');
+const runId = process.env.STAGING_RUN_ID;
+const { local, stageRoot, stateFile, backupPointer } = resolveStagePaths(root, runId);
 const bin = process.env.POSTGRES_BIN || 'C:/Program Files/PostgreSQL/18/bin';
-const stateFile = path.join(stageRoot, 'state.json');
-const backupPointer = path.join(local, 'latest-backup.json');
 const quote = (value: string) => '"' + value.replace(/"/g, '""') + '"';
 const json = (file: string, value: unknown) => fs.writeFileSync(file, JSON.stringify(value, null, 2));
 const read = <T>(file: string): T => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -59,7 +58,7 @@ function connectionEnv(url: string) {
 }
 
 function stagePool(state: Stage, database = state.database) {
-    if (state.port !== 55432 || !/^tiktok_stage_[a-z0-9_]+$/.test(state.database) || path.resolve(state.data) !== path.join(stageRoot, 'data')) throw new Error('Invalid isolated staging target');
+    validateStageState(state, resolveStagePaths(root, runId), runId);
     if (process.env.DATABASE_URL) {
         const source = new URL(process.env.DATABASE_URL);
         if (['localhost', '127.0.0.1', '[::1]'].includes(source.hostname) && Number(source.port || 5432) === state.port) throw new Error('Staging cluster must differ from source');
@@ -111,6 +110,7 @@ async function backup(updateStagingPointer = true) {
             const manifest: Backup = { ...counts, archive: path.relative(root, archive), sha256: createHash('sha256').update(fs.readFileSync(archive)).digest('hex'),
                 createdAt: new Date().toISOString(), sourceVersion: version, scope: 'public schema: application tables, schema and sequences; excludes Supabase auth/storage/roles' };
             json(path.join(directory, 'manifest.json'), manifest);
+            if (updateStagingPointer) fs.mkdirSync(path.dirname(backupPointer), { recursive: true });
             json(updateStagingPointer ? backupPointer : path.join(local, 'production-backup.json'), manifest);
             console.log(JSON.stringify({ backup: manifest.archive, sha256: manifest.sha256, tables: counts.tables.map(({ name, rows }) => ({ name, rows })) }));
         } finally { client.release(); }
@@ -129,15 +129,15 @@ async function prepare() {
         if (fs.existsSync(path.join(stageRoot, 'restore-report.json'))) throw new Error('Staging restore already verified; refusing to overwrite it');
         console.log('Resuming preparation of the previously initialized isolated cluster');
     } else {
-        state = { database: 'tiktok_stage_' + Date.now().toString() + '_' + randomBytes(3).toString('hex'), password: randomBytes(32).toString('hex'), port: 55432, data: path.join(stageRoot, 'data'), backupSha256: manifest.sha256 };
+        state = { database: 'tiktok_stage_' + Date.now().toString() + '_' + randomBytes(3).toString('hex'), password: randomBytes(32).toString('hex'), port: stagePort(runId, process.env.STAGING_PORT), data: path.join(stageRoot, 'data'), backupSha256: manifest.sha256 };
         const pwfile = path.join(stageRoot, 'init-password');
         fs.writeFileSync(pwfile, state.password);
         try {
-            console.log('Initializing isolated PostgreSQL on loopback port 55432');
+            console.log(`Initializing isolated PostgreSQL on loopback port ${state.port}`);
             await command('initdb', ['--pgdata=' + state.data, '--username=tiktok_staging', '--pwfile=' + pwfile, '--auth-host=scram-sha-256', '--auth-local=scram-sha-256', '--encoding=UTF8', '--no-locale']);
         } finally { fs.unlinkSync(pwfile); }
         json(stateFile, state);
-        await command('pg_ctl', ['-D', state.data, '-l', path.join(stageRoot, 'server.log'), '-o', '-h 127.0.0.1 -p 55432', '-w', 'start']);
+        await command('pg_ctl', ['-D', state.data, '-l', path.join(stageRoot, 'server.log'), '-o', `-h 127.0.0.1 -p ${state.port}`, '-w', 'start']);
     }
     const admin = stagePool(state, 'postgres');
     try {
@@ -243,7 +243,7 @@ async function stop() {
 async function start() {
     const state = read<Stage>(stateFile);
     await stagePool(state).end();
-    await command('pg_ctl', ['-D', state.data, '-l', path.join(stageRoot, 'server.log'), '-o', '-h 127.0.0.1 -p 55432', '-w', 'start']);
+    await command('pg_ctl', ['-D', state.data, '-l', path.join(stageRoot, 'server.log'), '-o', `-h 127.0.0.1 -p ${state.port}`, '-w', 'start']);
     console.log('Isolated staging PostgreSQL started; automatic scheduling remains off in the staging harness');
 }
 

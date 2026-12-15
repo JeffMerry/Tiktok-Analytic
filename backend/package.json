@@ -11,6 +11,7 @@
     "check:production": "tsx src/productionPreflight.ts",
     "security:keys": "tsx src/securityKeys.ts",
     "staging": "tsx src/staging.ts",
+    "multiplatform": "tsx src/multiplatform/cli.ts",
     "test": "tsx --test tests/*.test.ts",
     "build": "tsc",
     "start": "node dist/app.js"
