@@ -35,10 +35,15 @@ export async function verifyLegacyTikTok(query: DatabaseQuery, sourceInstance: s
     let after = 0; counts[entity]=0;
     while (true) {
       const rows = await query(`SELECT s.id::text AS legacy_id,to_jsonb(s) AS source,to_jsonb(v) AS target,m.target_id,
-        m.source_fingerprint=md5(row_to_json(s)::text) AS fingerprint_matches${entity.includes('stats') ? `,
+        m.source_fingerprint=md5(row_to_json(s)::text) AS fingerprint_matches${entity==='videos' ? `,
+        (SELECT q.duration_ms IS NOT DISTINCT FROM s.duration::bigint*1000 FROM analytics_v2.publications q WHERE q.id=m.target_id) AS duration_valid` : ''}${entity==='channels' ? `,
+        (SELECT q.identity_status='handle_only' AND q.external_account_id IS NULL AND q.platform='tiktok' FROM analytics_v2.platform_accounts q WHERE q.id=m.target_id) AS identity_valid` : ''}${entity.includes('stats') ? `,
         (SELECT jsonb_build_object('metric_status',q.metric_status,'same_time',q.observed_at=q.fetched_at,'run_mode',q.run_mode,
-          'observation_key',q.observation_key,'source_provider',q.source_provider,'policy_version',q.policy_version)
-          FROM analytics_v2.${p.table} q WHERE q.id=m.target_id) AS quality` : ''}
+          'observation_key',q.observation_key,'source_provider',q.source_provider,'policy_version',q.policy_version,
+          'source_matches',r.source=$1,'expiry_valid',q.expires_at IS NOT DISTINCT FROM
+            CASE WHEN p.retention_days IS NULL THEN NULL ELSE q.fetched_at+p.retention_days*interval '1 day' END)
+          FROM analytics_v2.${p.table} q JOIN analytics_v2.ingestion_runs r ON r.id=q.ingestion_run_id
+          JOIN analytics_v2.source_policy_versions p ON p.id=q.policy_version WHERE q.id=m.target_id) AS quality` : ''}
         FROM public.${entity} s LEFT JOIN analytics_v2.legacy_mappings m ON m.source_instance=$1 AND m.entity=$2 AND m.legacy_id=s.id::text
         LEFT JOIN LATERAL (SELECT m.legacy_id::integer AS id,${p.fields} FROM analytics_v2.${p.table} t WHERE t.id=m.target_id AND t.workspace_id=m.workspace_id) v ON true
         WHERE s.id>$3 ORDER BY s.id LIMIT 1000`, [sourceInstance,entity,after]);
@@ -47,9 +52,11 @@ export async function verifyLegacyTikTok(query: DatabaseQuery, sourceInstance: s
         checkedRows++; counts[entity]++;
         const fields = !r.target ? ['missing_target'] : Object.keys(r.source).filter(k=>!equal(r.source[k],r.target[k]));
         if (!r.fingerprint_matches) fields.push('source_fingerprint');
+        if (entity==='videos' && !r.duration_valid) fields.push('duration_ms');
+        if (entity==='channels' && !r.identity_valid) fields.push('identity');
         if (entity.includes('stats') && r.target_id) {
           const q = r.quality;
-          if (!q || !q.same_time || q.run_mode!=='legacy_import' || q.observation_key!==`${entity}:${r.legacy_id}` || !q.policy_version || !q.source_provider) fields.push('provenance');
+          if (!q || !q.same_time || !q.source_matches || !q.expiry_valid || q.run_mode!=='legacy_import' || q.observation_key!==`${entity}:${r.legacy_id}` || !q.policy_version || !q.source_provider) fields.push('provenance');
           if (q && Object.entries(q.metric_status).some(([k,v])=>v!==(entity==='channel_daily_stats'&&k==='views_count'?'unsupported':'legacy_unknown'))) fields.push('metric_status');
         }
         if (fields.length) mismatches.push({entity,legacyId:r.legacy_id,fields});
@@ -58,6 +65,11 @@ export async function verifyLegacyTikTok(query: DatabaseQuery, sourceInstance: s
     }
     const extras = await query(`SELECT legacy_id FROM analytics_v2.legacy_mappings m WHERE source_instance=$1 AND entity=$2 AND NOT EXISTS(SELECT 1 FROM public.${entity} s WHERE s.id::text=m.legacy_id)`,[sourceInstance,entity]);
     for (const row of extras.rows) mismatches.push({entity,legacyId:row.legacy_id,fields:['missing_source']});
+    if (entity.includes('stats')) {
+      const unmapped = await query(`SELECT t.id FROM analytics_v2.${p.table} t JOIN analytics_v2.ingestion_runs r ON r.id=t.ingestion_run_id
+        WHERE r.source=$1 AND r.mode='legacy_import' AND NOT EXISTS(SELECT 1 FROM analytics_v2.legacy_mappings m WHERE m.source_instance=$1 AND m.entity=$2 AND m.target_id=t.id)`,[sourceInstance,entity]);
+      for (const row of unmapped.rows) mismatches.push({entity,legacyId:row.id,fields:['unmapped_target']});
+    }
   }
   const channels = await query(`SELECT c.id::text AS legacy_id,c.username,m.target_id FROM public.channels c JOIN analytics_v2.legacy_mappings m ON m.source_instance=$1 AND m.entity='channels' AND m.legacy_id=c.id::text`,[sourceInstance]);
   for (const c of channels.rows) for (const days of [7,30,90]) {
