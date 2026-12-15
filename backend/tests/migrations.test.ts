@@ -16,9 +16,10 @@ test('the shared migration runner creates a ledger and safely skips replay', asy
     const pg = new PGlite();
     const query = pgQuery(pg);
     try {
-        assert.equal((await applyMigrations(query)).length, 3);
+        const expected = fs.readdirSync(path.resolve(__dirname, '../supabase/migrations')).filter(name => name >= '20261213000000_' && name.endsWith('.sql')).sort();
+        assert.deepEqual(await applyMigrations(query), expected);
         assert.deepEqual(await applyMigrations(query), []);
-        assert.equal((await pg.query('SELECT * FROM app_schema_migrations')).rows.length, 3);
+        assert.deepEqual((await pg.query('SELECT version FROM app_schema_migrations ORDER BY version')).rows.map(row => row.version), expected);
         assert.equal((await pg.query("SELECT to_regclass('public.sync_runs') AS name")).rows[0].name, 'sync_runs');
     } finally { await pg.close(); }
 });
