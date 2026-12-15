@@ -11,7 +11,7 @@ const stagingPolicyVersion = 'local-staging-parity-v1';
 export async function runCli(args: string[], root = path.resolve(__dirname, '../../..'), open = openVerifiedStage) {
   const [command, option] = args;
   const allowedOption = command==='stage-import' && ['--dry-run','--simulate-crash-before-checkpoint'].includes(option);
-  if (!['status','stage-migrate','stage-import','stage-verify','stage-cutover-rehearsal'].includes(command) || args.length>2 || (option && !allowedOption)) throw new Error('Usage: multiplatform status|stage-migrate|stage-import [--dry-run|--simulate-crash-before-checkpoint]|stage-verify|stage-cutover-rehearsal');
+  if (!['status','stage-migrate','stage-import','stage-verify','stage-cutover-rehearsal','stage-runtime-cutover-rehearsal'].includes(command) || args.length>2 || (option && !allowedOption)) throw new Error('Usage: multiplatform status|stage-migrate|stage-import [--dry-run|--simulate-crash-before-checkpoint]|stage-verify|stage-cutover-rehearsal|stage-runtime-cutover-rehearsal');
   const stage = await open(root);
   try {
     const paths = resolveStagePaths(root,process.env.STAGING_RUN_ID);
@@ -72,10 +72,23 @@ export async function runCli(args: string[], root = path.resolve(__dirname, '../
       console.log(JSON.stringify(report));
       return report;
     }
+    if(command==='stage-runtime-cutover-rehearsal') {
+      const worker=await open(root);
+      try {
+        if(JSON.stringify(worker.identity)!==JSON.stringify(stage.identity)) throw new Error('Worker and control stages must match');
+        const {runRuntimeCutoverRehearsal}=await import('./runtimeRehearsal');
+        const result=await runRuntimeCutoverRehearsal(stage.query,worker);
+        const report={...stage.identity,...result,verifiedAt:new Date().toISOString(),provider:'synthetic'};
+        save('runtime-cutover-report.json',report);console.log(JSON.stringify(report));return report;
+      } finally {await worker.close();}
+    }
     const verificationFile = path.join(paths.stageRoot,'multiplatform-verification-report.json');
     const previous = fs.existsSync(verificationFile) ? JSON.parse(fs.readFileSync(verificationFile,'utf8')) : null;
-    const report = { ...stage.identity, ...(previous ? {capabilities:{
-      tiktokStagingParity:{passed:previous.passed===true && previous.database===stage.identity.database && previous.backupSha256===stage.identity.backupSha256 && !fs.existsSync(path.join(paths.stageRoot,'multiplatform-cutover-report.json')),verifiedAt:previous.verifiedAt},
+    const runtimeFile=path.join(paths.stageRoot,'runtime-cutover-report.json');
+    const runtimeReport=fs.existsSync(runtimeFile)?JSON.parse(fs.readFileSync(runtimeFile,'utf8')):null;
+    const report = { ...stage.identity, ...(previous||runtimeReport ? {capabilities:{
+      ...(previous?{tiktokStagingParity:{passed:previous.passed===true && previous.database===stage.identity.database && previous.backupSha256===stage.identity.backupSha256 && !fs.existsSync(path.join(paths.stageRoot,'multiplatform-cutover-report.json')),verifiedAt:previous.verifiedAt}}:{}),
+      ...(runtimeReport?{tiktokStagingRuntimeCutover:{passed:runtimeReport.status==='passed'&&runtimeReport.database===stage.identity.database&&runtimeReport.backupSha256===stage.identity.backupSha256,verifiedAt:runtimeReport.verifiedAt}}:{}),
       productionWriter:'legacy', youtubeEnabled:false,
     }} : {}) };
     console.log(JSON.stringify(report));

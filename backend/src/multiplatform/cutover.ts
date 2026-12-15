@@ -1,6 +1,9 @@
 import { randomUUID } from 'crypto';
 import type { DatabaseQuery } from '../config/db';
 import { TikTokWriter, transaction } from './tiktokWriter';
+import {archiveObservationMapping} from './reconcileLegacyTail';
+import {getOverview} from '../services/overviewModel';
+import {readV2TikTokOverview} from './readTikTokOverview';
 
 // These APIs coordinate isolated fixtures only. Production legacy acceptance is not wired.
 export async function freezeAndCheckpoint(q:DatabaseQuery,w:string,a:string,username:string) {
@@ -18,14 +21,23 @@ export async function freezeAndCheckpoint(q:DatabaseQuery,w:string,a:string,user
 }
 export async function rollbackFixture(q:DatabaseQuery,w:string,a:string,source:string) {
  if(!source.startsWith('cutover-fixture:')) throw new Error('Fixture namespace required');
+ return replayAccount(q,w,a,source,true);
+}
+/** Caller must freeze/drain the verified staging runtime before replay. */
+export async function replayStagedAccount(q:DatabaseQuery,w:string,a:string,source:string) {
+ return replayAccount(q,w,a,source,false);
+}
+async function replayAccount(q:DatabaseQuery,w:string,a:string,source:string,fixtureOnly:boolean) {
  return transaction(q,async()=>{
   const o=(await q(`SELECT * FROM analytics_v2.writer_ownership WHERE workspace_id=$1 AND account_id=$2 FOR UPDATE`,[w,a])).rows[0];
-  const account=(await q(`SELECT * FROM analytics_v2.platform_accounts WHERE workspace_id=$1 AND id=$2 AND current_handle LIKE 'cutover_fixture_%'`,[w,a])).rows[0];
+  const account=(await q(`SELECT * FROM analytics_v2.platform_accounts WHERE workspace_id=$1 AND id=$2 AND platform='tiktok'`,[w,a])).rows[0];
   if(!o || !account) throw new Error('Fixture ownership required');
+  if(fixtureOnly ? !account.current_handle?.startsWith('cutover_fixture_') : o.writer!=='paused' || o.checkpoint?.stage_only!==true || o.checkpoint?.source_instance!==source) throw new Error('Staged rollback scope mismatch');
   if(o.lease_expires_at && new Date(o.lease_expires_at)>new Date()) throw new Error('V2 lease still active');
   await q(`UPDATE analytics_v2.writer_ownership SET writer='paused' WHERE workspace_id=$1 AND account_id=$2`,[w,a]);
   const mapped=async(e:string,id:string)=>(await q(`SELECT legacy_id FROM analytics_v2.legacy_mappings WHERE workspace_id=$1 AND source_instance=$2 AND entity=$3 AND target_id=$4`,[w,source,e,id])).rows[0]?.legacy_id;
-  const remember=async(e:string,id:unknown,target:string)=>q(`INSERT INTO analytics_v2.legacy_mappings(workspace_id,source_instance,entity,legacy_id,target_id,source_fingerprint) VALUES($1,$2,$3,$4,$5,'replay-v1')`,[w,source,e,String(id),target]);
+  const remember=async(e:string,id:unknown,target:string)=>q(`INSERT INTO analytics_v2.legacy_mappings(workspace_id,source_instance,entity,legacy_id,target_id,source_fingerprint)
+    SELECT $1,$2,$3,$4::text,$5,md5(row_to_json(s)::text) FROM public.${e} s WHERE s.id=($4::text)::integer`,[w,source,e,String(id),target]);
   const channel=await mapped('channels',a); if(!channel) throw new Error('Missing fixture channel mapping');
   await q(`UPDATE public.channels SET display_name=$2,avatar_url=$3,is_verified=$4 WHERE id=$1`,[channel,account.display_name,account.avatar_url,account.is_verified]);
   for(const p of (await q(`SELECT * FROM analytics_v2.publications WHERE workspace_id=$1 AND account_id=$2 ORDER BY id`,[w,a])).rows) {
@@ -38,25 +50,52 @@ export async function rollbackFixture(q:DatabaseQuery,w:string,a:string,source:s
    await remember('videos',s.id,p.id);
   }
   // Legacy stores one profile per day. Keep all v2 history, replay only each day's latest profile.
-  for(const s of (await q(`SELECT DISTINCT ON(record_date) * FROM analytics_v2.account_observations WHERE workspace_id=$1 AND account_id=$2 AND run_mode='sync' ORDER BY record_date,observed_at DESC,id DESC`,[w,a])).rows) {
+  for(const s of (await q(`SELECT DISTINCT ON(record_date) * FROM analytics_v2.account_observations WHERE workspace_id=$1 AND account_id=$2 ORDER BY record_date,observed_at DESC,id DESC`,[w,a])).rows) {
    if(await mapped('channel_daily_stats',s.id)) continue;
+   const old=(await q(`SELECT m.* FROM analytics_v2.legacy_mappings m JOIN public.channel_daily_stats d ON d.id::text=m.legacy_id WHERE m.workspace_id=$1 AND m.source_instance=$2 AND m.entity='channel_daily_stats' AND d.channel_id=$3 AND d.record_date=$4`,[w,source,channel,s.record_date])).rows[0];
+   if(old) await archiveObservationMapping(q,{workspaceId:w,sourceInstance:source,entity:'channel_daily_stats',legacyId:old.legacy_id,targetId:old.target_id,sourceFingerprint:old.source_fingerprint});
    const r=(await q(`INSERT INTO public.channel_daily_stats(channel_id,followers,total_likes,video_count,record_date,fetched_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(channel_id,record_date) DO UPDATE SET followers=$2,total_likes=$3,video_count=$4,fetched_at=$6 RETURNING id`,[channel,s.audience_count,s.likes_count,s.publications_count,s.record_date,s.fetched_at])).rows[0];
    await q(`INSERT INTO analytics_v2.legacy_mappings(workspace_id,source_instance,entity,legacy_id,target_id,source_fingerprint)
-     VALUES($1,$2,'channel_daily_stats',$3,$4,'replay-v1') ON CONFLICT(source_instance,entity,legacy_id)
+     SELECT $1,$2,'channel_daily_stats',$3::text,$4,md5(row_to_json(s)::text) FROM public.channel_daily_stats s WHERE s.id=($3::text)::integer ON CONFLICT(source_instance,entity,legacy_id)
      DO UPDATE SET target_id=EXCLUDED.target_id,source_fingerprint=EXCLUDED.source_fingerprint`,[w,source,String(r.id),s.id]);
   }
-  for(const s of (await q(`SELECT * FROM analytics_v2.publication_observations WHERE workspace_id=$1 AND account_id=$2 AND run_mode='sync' ORDER BY observed_at,id`,[w,a])).rows) {
+  for(const s of (await q(`SELECT * FROM analytics_v2.publication_observations WHERE workspace_id=$1 AND account_id=$2 AND run_mode<>'legacy_import' ORDER BY observed_at,id`,[w,a])).rows) {
    if(await mapped('video_stats',s.id)) continue;
    const r=(await q(`INSERT INTO public.video_stats(video_id,views,likes,comments,shares,favorites,fetched_at) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,[await mapped('videos',s.publication_id),s.views_count,s.likes_count,s.comments_count,s.shares_count,s.saves_count,s.fetched_at])).rows[0];
    await remember('video_stats',r.id,s.id);
   }
   for(const t of ['channels','videos','channel_daily_stats','video_stats']) await q(`SELECT setval(pg_get_serial_sequence('public.${t}','id'),GREATEST(COALESCE((SELECT max(id) FROM public.${t}),0),1),EXISTS(SELECT 1 FROM public.${t}))`);
-  const syncState=(await q(`SELECT cursor->>'older_cursor' AS cursor FROM analytics_v2.account_sync_state WHERE workspace_id=$1 AND account_id=$2 ORDER BY last_success_at DESC NULLS LAST LIMIT 1`,[w,a])).rows[0];
+  const syncState=(await q(`SELECT cursor->>'older_cursor' AS cursor,last_success_at,cursor->>'older_due_at' AS older_due_at,
+    cursor->>'last_sweep_completed_at' AS last_sweep_completed_at,cursor->>'last_daily_sync_date' AS last_daily_sync_date
+    FROM analytics_v2.account_sync_state WHERE workspace_id=$1 AND account_id=$2 AND provider=$3`,[w,a,o.provider])).rows[0];
   const cursor=syncState ? syncState.cursor : o.checkpoint.cursor;
-  await q(`INSERT INTO public.channel_sync_state(username,older_cursor) VALUES($1,$2) ON CONFLICT(username) DO UPDATE SET older_cursor=$2,active_run_id=NULL,lease_expires_at=NULL`,[account.current_handle,cursor]);
+  await q(`INSERT INTO public.channel_sync_state(username,older_cursor,older_due_at,last_successful_at,last_sweep_completed_at,last_daily_sync_date)
+    VALUES($1,$2,COALESCE($3::timestamptz,clock_timestamp()),$4,$5,$6)
+    ON CONFLICT(username) DO UPDATE SET older_cursor=$2,active_run_id=NULL,lease_expires_at=NULL,
+      older_due_at=COALESCE($3::timestamptz,channel_sync_state.older_due_at),last_successful_at=COALESCE($4::timestamptz,channel_sync_state.last_successful_at),
+      last_sweep_completed_at=COALESCE($5::timestamptz,channel_sync_state.last_sweep_completed_at),last_daily_sync_date=COALESCE($6::date,channel_sync_state.last_daily_sync_date)`,
+    [account.current_handle,cursor,syncState?.older_due_at??null,syncState?.last_success_at??null,syncState?.last_sweep_completed_at??null,syncState?.last_daily_sync_date??null]);
+  if(!fixtureOnly) await q(`INSERT INTO public.sync_runs(id,username,source,mode,status,report_date,started_at,finished_at,profile_saved,videos_processed,pages_processed,api_requests,sweep_completed,error_code,error_message)
+    SELECT r.id,$3,r.source,CASE r.mode WHEN 'refresh' THEN 'latest' WHEN 'backfill' THEN 'backfill' ELSE 'rotating' END,
+      CASE r.status WHEN 'success' THEN 'succeeded' WHEN 'cancelled' THEN 'failed' ELSE r.status END,
+      (r.started_at AT TIME ZONE 'Asia/Bangkok')::date,r.started_at,r.finished_at,
+      EXISTS(SELECT 1 FROM analytics_v2.account_observations a WHERE a.ingestion_run_id=r.id),
+      (SELECT count(*)::int FROM analytics_v2.publication_observations p WHERE p.ingestion_run_id=r.id),
+      COALESCE((s.cursor->'run_pages'->>r.id::text)::integer,0),r.request_count::integer,
+      COALESCE((s.cursor->'run_sweeps'->>r.id::text)::boolean,false),r.error_code,CASE WHEN r.error_code IS NULL THEN NULL ELSE 'V2 runtime replay' END
+    FROM analytics_v2.ingestion_runs r LEFT JOIN analytics_v2.account_sync_state s ON s.workspace_id=r.workspace_id AND s.account_id=r.account_id AND s.provider=r.provider
+    WHERE r.workspace_id=$1 AND r.account_id=$2 AND r.mode<>'legacy_import' AND r.status<>'running' AND r.source IN('manual','cron','scheduler','backfill') ON CONFLICT(id) DO NOTHING`,[w,a,account.current_handle]);
+  // Metadata may have been refreshed while v2 owned the account. Refresh the source fingerprints too.
+  for(const entity of ['channels','videos']) await q(`UPDATE analytics_v2.legacy_mappings m SET source_fingerprint=md5(row_to_json(s)::text) FROM public.${entity} s WHERE m.workspace_id=$1 AND m.source_instance=$2 AND m.entity=$3 AND m.legacy_id=s.id::text AND ${entity==='channels'?'s.id':'s.channel_id'}=$4`,[w,source,entity,channel]);
   await assertFixtureParity(q,w,a,source);
+  if(!fixtureOnly) await assertRuntimeOverviewParity(q,a,account.current_handle);
   await q(`UPDATE analytics_v2.writer_ownership SET writer='legacy',lease_token=NULL,lease_expires_at=NULL WHERE workspace_id=$1 AND account_id=$2`,[w,a]);
  });
+}
+export async function assertRuntimeOverviewParity(q:DatabaseQuery,accountId:string,username:string,now=new Date()) {
+ for(const days of [7,30,90]) {
+  if(JSON.stringify(await getOverview(username,days,q,now))!==JSON.stringify(await readV2TikTokOverview(q,accountId,days,now))) throw new Error(`Runtime Overview parity failed: ${days} days`);
+ }
 }
 export async function assertFixtureParity(q:DatabaseQuery,w:string,a:string,source:string) {
  for(const [entity,target,checks] of [
@@ -66,7 +105,8 @@ export async function assertFixtureParity(q:DatabaseQuery,w:string,a:string,sour
  ['video_stats','publication_observations','s.views::bigint IS DISTINCT FROM t.views_count OR s.likes::bigint IS DISTINCT FROM t.likes_count OR s.comments::bigint IS DISTINCT FROM t.comments_count OR s.shares::bigint IS DISTINCT FROM t.shares_count OR s.favorites::bigint IS DISTINCT FROM t.saves_count OR s.fetched_at IS DISTINCT FROM t.fetched_at']]) {
   if((await q(`SELECT count(*)::int AS n FROM analytics_v2.legacy_mappings m LEFT JOIN public.${entity} s ON s.id::text=m.legacy_id LEFT JOIN analytics_v2.${target} t ON t.id=m.target_id WHERE m.workspace_id=$1 AND m.source_instance=$2 AND m.entity=$3 AND (s.id IS NULL OR t.id IS NULL OR ${checks})`,[w,source,entity])).rows[0].n) throw new Error('Replay parity mismatch: '+entity);
   if((await q(`SELECT count(*)::int AS n FROM analytics_v2.${target} t WHERE t.workspace_id=$1 AND t.${entity==='channels'?'id':'account_id'}=$2
-    ${entity==='channel_daily_stats' ? `AND t.id IN(SELECT DISTINCT ON(record_date) id FROM analytics_v2.account_observations WHERE workspace_id=$1 AND account_id=$2 AND run_mode='sync' ORDER BY record_date,observed_at DESC,id DESC)` : ''}
+    ${entity==='channel_daily_stats' ? `AND t.id IN(SELECT DISTINCT ON(record_date) id FROM analytics_v2.account_observations WHERE workspace_id=$1 AND account_id=$2 ORDER BY record_date,observed_at DESC,id DESC)` : ''}
+    ${entity==='video_stats' ? `AND NOT EXISTS(SELECT 1 FROM analytics_v2.legacy_observation_revisions h WHERE h.workspace_id=t.workspace_id AND h.source_instance=$3 AND h.publication_observation_id=t.id)` : ''}
     AND NOT EXISTS(SELECT 1 FROM analytics_v2.legacy_mappings m WHERE m.source_instance=$3 AND m.entity=$4 AND m.target_id=t.id)`,[w,a,source,entity])).rows[0].n) throw new Error('Replay rows missing: '+entity);
  }
 }
