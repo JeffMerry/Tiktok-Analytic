@@ -67,7 +67,8 @@ export async function verifyLegacyTikTok(query: DatabaseQuery, sourceInstance: s
     for (const row of extras.rows) mismatches.push({entity,legacyId:row.legacy_id,fields:['missing_source']});
     if (entity.includes('stats')) {
       const unmapped = await query(`SELECT t.id FROM analytics_v2.${p.table} t JOIN analytics_v2.ingestion_runs r ON r.id=t.ingestion_run_id
-        WHERE r.source=$1 AND r.mode='legacy_import' AND NOT EXISTS(SELECT 1 FROM analytics_v2.legacy_mappings m WHERE m.source_instance=$1 AND m.entity=$2 AND m.target_id=t.id)`,[sourceInstance,entity]);
+        WHERE r.source=$1 AND r.mode='legacy_import' AND NOT EXISTS(SELECT 1 FROM analytics_v2.legacy_mappings m WHERE m.source_instance=$1 AND m.entity=$2 AND m.target_id=t.id AND m.workspace_id=t.workspace_id)
+        AND NOT EXISTS(SELECT 1 FROM analytics_v2.legacy_observation_revisions h WHERE h.source_instance=$1 AND h.entity=$2 AND h.workspace_id=t.workspace_id AND ${entity==='channel_daily_stats'?'h.account_observation_id':'h.publication_observation_id'}=t.id)`,[sourceInstance,entity]);
       for (const row of unmapped.rows) mismatches.push({entity,legacyId:row.id,fields:['unmapped_target']});
     }
   }
