@@ -153,4 +153,6 @@ Coverage includes both periods' observed channel days, baseline availability, tr
 
 ## Remaining work
 
+The TikTok multiplatform foundation has passed a local PostgreSQL staging migration rehearsal: 5,617 legacy rows match, 7/30/90-day Overview parity passes, and repeat import adds no rows. See [the staging runbook](docs/runbooks/multiplatform-staging.md) for guarded commands, backup/restore evidence and the remaining production cutover work. Production keeps its existing writer and routes; YouTube is not enabled. Use direct `node/tsx` commands in that runbook when passing flags from PowerShell.
+
 Confirm production URLs, securely install server credentials, select one scheduling mode and verify the deployment health/status after rollout. Multi-channel selection remains follow-up work. Keep the prior application revision and database backup available for recovery; restoring a backup also removes subsequent writes.
