@@ -16,6 +16,7 @@ dist/
 build/
 .next/
 out/
+.taste-skill/
 
 # Logs
 npm-debug.log*
