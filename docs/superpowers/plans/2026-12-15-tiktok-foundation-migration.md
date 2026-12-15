@@ -190,8 +190,8 @@ npm --prefix backend run multiplatform -- stage-verify
 - [x] เขียน tests ให้ lease หมดอายุหรือ worker ถูกแทนที่แล้วเขียนไม่ได้, หน้าล้มเหลวไม่เลื่อน cursor และ profile สำเร็จแต่คลิปไม่ครบได้ partial
 - [x] เพิ่ม observation และ commitPage transaction ให้ cursor update หลัง publication ทุกตัวบันทึกสำเร็จ
 - [x] ใช้ active provider กับ writer_ownership ต่อ account เพื่อป้องกัน writer สองตัว แม้ใช้ provider คนละชื่อ
-- [ ] Implement cutover ที่หยุดการรับ run ใหม่จาก legacy รอ lease งานเดิมจบ/หมดอายุ แล้วเก็บ high-water checkpoint ก่อน import tail สุดท้ายและเปิด writer v2
-- [ ] Implement rollback ที่หยุด v2, replay ข้อมูลหลัง checkpoint ลง public สำหรับ TikTok พร้อม restore sequence และ cursor ที่รองรับ แล้วเปิด legacy หลังตรวจความครบถ้วน
+- [x] Implement cutover ที่หยุดการรับ run ใหม่จาก legacy รอ lease งานเดิมจบ/หมดอายุ แล้วเก็บ high-water checkpoint ก่อน import tail สุดท้ายและเปิด writer v2
+- [x] Implement rollback ที่หยุด v2, replay ข้อมูลหลัง checkpoint ลง public สำหรับ TikTok พร้อม restore sequence และ cursor ที่รองรับ แล้วเปิด legacy หลังตรวจความครบถ้วน
 - [x] ซ้อม cutover, มี writes ใหม่, rollback, replay ซ้ำ บน staging ด้วย fixtures และตรวจ full parity หลังทุกช่วง
 - [x] เพิ่ม stage-cutover-rehearsal CLI ทดสอบบน local stage และบันทึก report การกำหนด production cutover เป็นขั้น rollout แยก ไม่มีคำสั่ง deploy อัตโนมัติในแผนนี้
 - [x] Run backend suite/build แล้ว commit `feat(sync): add staged v2 writer and reversible cutover`
@@ -222,8 +222,17 @@ Task 1 → 2 → 3 → 4 → 5 → 6 เป็นเส้นทาง migration
 
 Task 1–6 ผ่านบนสำเนา PostgreSQL จริง: 5,617 แถวตรงกัน, dry-run/crash-resume/repeat import และ Overview 7/30/90 ผ่านทั้งหมด ดูผลใน docs/runbooks/multiplatform-staging.md
 
-Task 7 ผ่านเฉพาะ writer/cutover/rollback fixtures บน staging การปิดรับงานจาก legacy runtime จริง, tail import/reconciliation และ production rollback orchestration ยังไม่ implement จึงคงสอง checkbox นั้นไว้ รอบนี้ไม่เปิด writer/reader v2 ใน production
+Task 7 เชื่อม runtime เดิมแล้วในโหมด staging-legacy/staging-v2 ปิด admission และ drain worker เดิม, นำเข้า tail พร้อม revision history และ replay rollback ผ่านบน PostgreSQL จริงโดยใช้ provider จำลอง คง production default legacy และยังไม่เปิด writer/reader v2 ใน production
 
 Task 8 ผ่าน backup/restore สอง schema และ context tests Backend tests 80/80 และ build ผ่าน ไม่มีการเปลี่ยน frontend หรือสัญญา endpoint จึงไม่รัน frontend build/lint ซ้ำ
 
-ข้อกำหนด rollout ที่ยังเหลือ: เชื่อม legacy runtime ให้เคารพ ownership/freeze จริงและซ้อมกับ sync บน staging, ตรวจ provider/retention profile สำหรับ production, แล้วพิจารณา production rollout แยกต่างหาก ยังไม่เพิ่ม YouTube
+ข้อกำหนด rollout ที่ยังเหลือ: ตรวจ provider/retention profile สำหรับ live API และ production, อนุมัติ production target/rollout แยกต่างหาก โหมด v2 ในงานนี้เปิดได้เฉพาะ verified local staging และยังไม่เพิ่ม YouTube
+
+
+## Runtime follow-up validation — 16 December 2026
+
+เชื่อม factory เข้ากับ SyncService และ syncRuntime เดิมแล้วโดย default legacy ไม่ query schema v2 เพิ่ม Staging modes ตรวจ local guard/workspace/provider/policy/scheduler-off ก่อนใช้ persistence ใหม่
+
+PostgreSQL run runtime-cutover-20261216 port55436 ผ่าน legacy drain → tail reconciliation (inserted4/updated2/unchanged5615) → v2 runtime → v2 drain → rollback/replay → legacy admission restored พร้อม Overview7/30/90 parity, upstream requests0, production writes0 Backup/restore หลังซ้อมครบ25ตาราง รวม revision history ผ่าน
+
+Backend regression suite92/92 และ build ผ่าน รวม crash-after-tail/handoff retry, rollback storage failure/atomic retry, provider binding และ recurring source fingerprints ไม่มี frontend หรือ API response contract เปลี่ยน จึงไม่รัน frontend build/lint ซ้ำ

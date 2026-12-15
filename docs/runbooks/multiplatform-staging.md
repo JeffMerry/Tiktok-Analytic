@@ -63,7 +63,7 @@ node backend/node_modules/tsx/dist/cli.mjs backend/src/multiplatform/cli.ts stag
 
 Legacy เก็บ profile ได้วันละหนึ่งค่า การ replay เลือก snapshot ล่าสุดต่อวัน Bangkok และรักษา intraday history ทั้งหมดไว้ใน v2 Tests ตรวจ lost lease, provider ownership, page rollback/cursor atomicity และ partial status เมื่อเกิดข้อผิดพลาด
 
-**ยังไม่ใช่ production cutover:** runtime เดิมยังไม่ได้เชื่อมกับ writer ownership/freeze ของ v2 และยังไม่มี production tail-import/reconciliation หรือสวิตช์ writer การเปิด v2 จริงต้องทำส่วนนี้และซ้อมกับ sync runtime เดิมบน staging เพิ่มก่อน ห้ามใช้ fixture rollback กับบัญชีจริง
+**สถานะล่าสุด:** เชื่อม sync runtime เดิมกับ ownership/freeze และ writer v2 บน staging แล้วตามผลในหัวข้อถัดไป Production ยังคงใช้ค่าเริ่มต้น `legacy` การเปิด writer v2 กับฐาน production ยังปิดอยู่ ห้ามใช้ fixture rollback กับบัญชีจริง
 
 ## Backup และ restore ทั้งสอง schema
 
@@ -99,4 +99,58 @@ Retention ลบ observations/mappings ที่หมดอายุ รวม�
 
 หลังซ้อมหยุด cluster ที่สร้างในงานนี้ทั้งสามรอบแล้ว ข้อมูลและรายงานยังอยู่ครบ ใช้ run ID เดิมกับ `staging.ts start` เพื่อเปิดกลับ ไม่มีการหยุด application ของผู้ใช้หรือบริการ production
 
-Validation สุดท้าย: backend tests **80/80** และ TypeScript build ผ่าน รวม regression สำหรับ rollback หลายรอบในวันเดียว, metadata refresh, cursor null และ retry ที่ไม่ต่ออายุ metadata หรือย้อน cursor
+Validation รอบ migration แรก: backend tests **80/80** และ TypeScript build ผ่าน รวม regression สำหรับ rollback หลายรอบในวันเดียว, metadata refresh, cursor null และ retry ที่ไม่ต่ออายุ metadata หรือย้อน cursor
+
+## เชื่อม runtime และซ้อม cutover — 16 ธันวาคม 2026
+
+`SyncService` ใช้ provider contract เดิมทั้ง legacy/v2 ผ่าน runtime factory เดียวกัน `start`, `run`, `status` และรูปแบบผลลัพธ์เดิมยังใช้ได้ ส่วน v2 บันทึกทั้งหน้าและ cursor ใน transaction เดียว พร้อม request count, heartbeat, progress, daily dedup และ partial/error status
+
+| SYNC_WRITER_MODE | เป้าหมายและเงื่อนไข |
+|---|---|
+| `legacy` | ค่าเริ่มต้น ใช้ database/config เดิม ไม่ query v2 เพิ่ม |
+| `staging-legacy` | เปิด verified local stage, scheduler ต้อง off, เลือก workspace ฝั่ง server และตรวจ writer ownership ทุกครั้ง |
+| `staging-v2` | verified local stage และ scheduler off เช่นกัน ต้องระบุ workspace/provider/policy ฝั่ง server |
+
+ทั้งสอง staging modes ใช้ `STAGING_RUN_ID`, `SYNC_SCHEDULER_MODE=off` และ `SYNC_WORKSPACE_ID` ส่วน `staging-v2` ใช้ `SYNC_PROVIDER_ID=tiktok_rapidapi`, `SYNC_POLICY_VERSION` และ `SYNC_ACCESS_BASIS` ที่ตรงกับ policy ด้วย Facade ที่ใช้ TikWM adapter ปฏิเสธ provider ID อื่นก่อนเรียก API ส่วน fixture injection ระบุ provider จำลองได้โดยชัดเจน Policy import/verify เดิมไม่อนุญาต live sync และรอบนี้ไม่ได้เพิ่มสิทธิ์นั้นให้ production
+
+Modes นี้เลือก persistence ของ sync เท่านั้น หากเปิด application บน staging เพื่อทดสอบ analytics/UI ด้วย ต้องตั้ง database ฝั่ง reader ให้เป็น local stage เช่นกัน การซ้อม CLI ด้านล่างไม่เปิด application ไม่แก้ `backend/.env` และไม่มี upstream requests
+
+### ผล PostgreSQL จริง
+
+รอบใหม่ `runtime-cutover-20261216` port `55436` restore จาก v2 backup ที่ตรวจแล้ว (`17ad1b57…cc9fbe9a4`) เพิ่มเฉพาะ migration `20261216020000_legacy_observation_revisions.sql` บน local stage ไม่มีการเชื่อมฐาน production
+
+1. ให้ legacy runtime เริ่มงานและถือ lease จากนั้นพักการรับงานใหม่ งานเดิมยังทำจนจบได้
+2. เก็บ high-water checkpoint และนำเข้า tail: เพิ่ม 4 รายการ, ปรับ 2 รายการ, คงเดิม 5,615 รายการ ก่อนเปิด writer v2
+3. เรียก v2 ผ่าน `SyncService` เดิม แล้วเริ่ม rollback ขณะ worker ยังทำงานอยู่ งานใหม่ถูกกันไว้ ส่วน worker เดิมจบได้
+4. Replay ข้อมูลและ metadata กลับ public, คืน sequence/cursor และ run audit history ตรวจค่ารายแถวกับ Overview 7/30/90 วันก่อนคืน ownership ให้ legacy
+5. เรียก rollback ซ้ำ: จำนวนข้อมูล/mappings/runs ไม่เพิ่ม และ legacy รับ lease ใหม่ได้
+
+ใช้ provider จำลอง 4 requests ผ่าน contract เดิม ไม่มี upstream API requests Snapshot ที่ถูกแทนจาก legacy daily upsert ถูกเก็บใน `legacy_observation_revisions` โดยผูกกับ observation UUID จึงรักษาประวัติได้แม้ค่าตัวนับกลับมาเท่าเดิมในหลายรอบ
+
+ทดสอบ fault injection เพิ่ม: ล้มหลัง tail import ก่อนเปิด v2 จะคง writer เป็น paused และ retry ไม่สร้าง observation ซ้ำ; ล้มกลาง replay จะ rollback ข้อมูล public ทั้งชุดและพัก admission ไว้จน replay ใหม่สำเร็จ ทดสอบ recurring fingerprints, provider binding และการกั้น worker ที่เสีย lease ด้วย
+
+Backup หลัง runtime rehearsal ครบ **25 ตาราง** รวม revision history มี SHA256 `913f56c77f9532e6ed1817e7dfdf7815765b099f88ed6af379f18dfc609ac6ff` Restore เป็นฐานใหม่ผ่าน exact inventory, validated constraints และ retention purge แล้ว
+
+### ซ้อมใหม่โดยไม่ใช้ฐานที่รันไปแล้ว
+
+คำสั่งนี้เปลี่ยนข้อมูลใน stage จึงต้องสร้าง named run ใหม่จาก backup เดิมที่ยังไม่ผ่าน runtime rehearsal และมี imported TikTok account หนึ่งบัญชี:
+
+```powershell
+$env:STAGING_RUN_ID = 'runtime-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+$env:STAGING_PORT = '55436' # ต้องเป็น port ว่าง
+New-Item -ItemType Directory -Force ".local/staging-runs/$env:STAGING_RUN_ID" | Out-Null
+Copy-Item -LiteralPath .local/staging-runs/multiplatform-20261215-verified/staging-postgres/rehearsal-backup.json -Destination ".local/staging-runs/$env:STAGING_RUN_ID/latest-backup.json"
+node backend/node_modules/tsx/dist/cli.mjs backend/src/staging.ts prepare
+node backend/node_modules/tsx/dist/cli.mjs backend/src/multiplatform/cli.ts stage-migrate
+node backend/node_modules/tsx/dist/cli.mjs backend/src/multiplatform/cli.ts stage-runtime-cutover-rehearsal
+node backend/node_modules/tsx/dist/cli.mjs backend/src/multiplatform/cli.ts status
+```
+
+ต้องตรวจ exit code แต่ละคำสั่งก่อนทำต่อ CLI เปิด control connection และ worker connection ที่ guard ตรวจว่าเป็น stage เดียวกัน รายงานอยู่ที่ `runtime-cutover-report.json` และ backup/restore reports ใน run directory เก็บ credential-bearing state ไว้ใน `.local` เท่านั้น
+
+การซ้อมนี้พิสูจน์ runtime/cutover บน staging ด้วยข้อมูลจำลองที่เขียนลงสำเนาจริง Production ยังไม่เปิด v2 และยังไม่เพิ่ม YouTube ขั้น live API/production rollout ต้องใช้ provider policy ที่ตรวจแล้วและอนุมัติ rollout แยกต่างหาก
+
+
+Validation หลังเชื่อม runtime: backend tests **92/92**, TypeScript build และ diff whitespace check ผ่าน ไม่มีการเปลี่ยน frontend/API response contract รายงานล่าสุดอยู่ใน `.local/staging-runs/runtime-cutover-20261216/staging-postgres/runtime-cutover-report.json`
+
+หยุด cluster `runtime-cutover-20261216` หลังยืนยันผลแล้ว ข้อมูล/backup/reports ยังอยู่ครบ เปิดอีกครั้งด้วย run ID เดิมและ `staging.ts start` ได้ โดยสถานะหลังซ้อมเป็น legacy ownership
