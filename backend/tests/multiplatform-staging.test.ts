@@ -45,6 +45,7 @@ test('guard rejects bad manifests and target state before connecting, without se
     (f: ReturnType<typeof fixture>) => f.write(f.paths.restoreReport, { ...f.restore, database: 'tiktok_stage_other' }),
     (f: ReturnType<typeof fixture>) => f.write(f.paths.restoreReport, { ...f.restore, backupSha256: '0'.repeat(64) }),
     (f: ReturnType<typeof fixture>) => f.write(f.paths.restoreReport, { ...f.restore, exactTableVerification: false }),
+    (f: ReturnType<typeof fixture>) => f.write(f.paths.restoreReport, { ...f.restore, tables:[{name:'analytics_v2.publications'}],retentionPurgedBeforeReaders:false }),
     (f: ReturnType<typeof fixture>) => f.write(f.paths.backupPointer, { archive: path.relative(f.root, f.archive), sha256: '0'.repeat(64) }),
     (f: ReturnType<typeof fixture>) => fs.writeFileSync(f.archive, 'tampered'),
     (f: ReturnType<typeof fixture>) => fs.unlinkSync(f.archive),

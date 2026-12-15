@@ -1,4 +1,6 @@
 import fs from 'fs';
+import { inventory, verifyInventory, tableSql, tableIdentity, type Inventory, purgeExpiredRestoredData } from './multiplatform/backup';
+import { openVerifiedStage } from './multiplatform/stagingContext';
 import path from 'path';
 import { createHash, randomBytes } from 'crypto';
 import { spawn } from 'child_process';
@@ -23,7 +25,6 @@ const bin = process.env.POSTGRES_BIN || 'C:/Program Files/PostgreSQL/18/bin';
 const quote = (value: string) => '"' + value.replace(/"/g, '""') + '"';
 const json = (file: string, value: unknown) => fs.writeFileSync(file, JSON.stringify(value, null, 2));
 const read = <T>(file: string): T => JSON.parse(fs.readFileSync(file, 'utf8'));
-type Inventory = { tables: { name: string; rows: number; fingerprint: string }[] };
 interface Backup extends Inventory { archive: string; sha256: string; createdAt: string; scope: string; sourceVersion: string }
 interface Stage { database: string; password: string; port: number; data: string; backupSha256: string }
 
@@ -66,26 +67,6 @@ function stagePool(state: Stage, database = state.database) {
     return new Pool({ host: '127.0.0.1', port: state.port, user: 'tiktok_staging', password: state.password, database, connectionTimeoutMillis: 10000 });
 }
 
-async function inventory(query: DatabaseQuery): Promise<Inventory> {
-    await query("SET TIME ZONE 'UTC'");
-    const tables = await query<{ name: string }>(`SELECT tablename AS name FROM pg_tables WHERE schemaname='public' ORDER BY tablename`);
-    const result: Inventory = { tables: [] };
-    for (const table of tables.rows) {
-        const stats = await query<{ rows: string; fingerprint: string }>(`SELECT COUNT(*)::text AS rows,
-            md5(COALESCE(string_agg(md5(row_to_json(t)::text),'' ORDER BY row_to_json(t)::text COLLATE "C"),'')) AS fingerprint
-            FROM public.${quote(table.name)} t`);
-        result.tables.push({ name: table.name, rows: Number(stats.rows[0].rows), fingerprint: stats.rows[0].fingerprint });
-    }
-    return result;
-}
-
-function verifyInventory(expected: Inventory, actual: Inventory) {
-    for (const table of expected.tables) {
-        const restored = actual.tables.find(candidate => candidate.name === table.name);
-        if (!restored || table.rows !== restored.rows || table.fingerprint !== restored.fingerprint) throw new Error(`Data verification failed: ${table.name}`);
-    }
-}
-
 async function backup(updateStagingPointer = true) {
     if (!process.env.DATABASE_URL) throw new Error('Missing source DATABASE_URL');
     fs.mkdirSync(local, { recursive: true });
@@ -104,11 +85,11 @@ async function backup(updateStagingPointer = true) {
             const snapshot = String((await client.query('SELECT pg_export_snapshot() AS id')).rows[0].id);
             console.log('Reading source inventory in a read-only consistent snapshot');
             const counts = await inventory(client.query.bind(client));
-            await command('pg_dump', ['--format=custom', '--schema=public', '--no-owner', '--no-acl', '--no-tablespaces', '--lock-wait-timeout=15s', '--snapshot=' + snapshot, '--file=' + archive],
+            await command('pg_dump', ['--format=custom', '--schema=public', '--schema=analytics_v2', '--no-owner', '--no-acl', '--no-tablespaces', '--lock-wait-timeout=15s', '--snapshot=' + snapshot, '--file=' + archive],
                 { ...connectionEnv(process.env.DATABASE_URL), PGOPTIONS: '-c default_transaction_read_only=on' });
             await client.query('ROLLBACK');
             const manifest: Backup = { ...counts, archive: path.relative(root, archive), sha256: createHash('sha256').update(fs.readFileSync(archive)).digest('hex'),
-                createdAt: new Date().toISOString(), sourceVersion: version, scope: 'public schema: application tables, schema and sequences; excludes Supabase auth/storage/roles' };
+                createdAt: new Date().toISOString(), sourceVersion: version, scope: 'public and analytics_v2 schemas: application tables, schema and sequences; excludes Supabase auth/storage/roles' };
             json(path.join(directory, 'manifest.json'), manifest);
             if (updateStagingPointer) fs.mkdirSync(path.dirname(backupPointer), { recursive: true });
             json(updateStagingPointer ? backupPointer : path.join(local, 'production-backup.json'), manifest);
@@ -155,8 +136,13 @@ async function prepare() {
         console.log('Restoring application backup into the newly created local database');
         const env = { ...connectionEnv(`postgresql://tiktok_staging:${state.password}@127.0.0.1:${state.port}/${state.database}`), PGSSLMODE: 'disable', PGHOSTADDR: '127.0.0.1' };
         await command('pg_restore', ['--exit-on-error', '--single-transaction', '--no-owner', '--no-acl', '--no-tablespaces', '--dbname=' + state.database, archive], env);
-        verifyInventory(manifest, await inventory(pool.query.bind(pool)));
-        json(path.join(stageRoot, 'restore-report.json'), { verifiedAt: new Date().toISOString(), database: state.database, backupSha256: manifest.sha256, exactTableVerification: true, tables: manifest.tables.map(({ name, rows }) => ({ name, rows })) });
+        verifyInventory(manifest, await inventory(pool.query.bind(pool)), true);
+        const hasV2 = manifest.tables.some(table => tableIdentity(table.name).startsWith('analytics_v2.'));
+        if (hasV2) {
+            const client = await pool.connect();
+            try { await purgeExpiredRestoredData(client.query.bind(client)); } finally { client.release(); }
+        }
+        json(path.join(stageRoot, 'restore-report.json'), { verifiedAt: new Date().toISOString(), database: state.database, backupSha256: manifest.sha256, exactTableVerification: true, prePurgeExactTableVerification: true, retentionPurgedBeforeReaders: hasV2, readerEnabled: false, tables: manifest.tables.map(({ name, rows }) => ({ name, rows })) });
         fs.writeFileSync(path.join(stageRoot, '.env.staging'), `STAGING_DATABASE_URL=postgresql://tiktok_staging:${state.password}@127.0.0.1:${state.port}/${state.database}\nSYNC_SCHEDULER_MODE=off\n`);
         console.log('Restore verified: row counts and full-table fingerprints match the source snapshot');
     } finally { await pool.end(); }
@@ -173,8 +159,8 @@ async function migrate() {
         }
         finally { client.release(); }
         const after = await inventory(pool.query.bind(pool));
-        verifyInventory({ tables: before.tables.filter(table => table.name !== 'app_schema_migrations') }, after);
-        for (const name of ['channel_sync_state', 'sync_runs']) if (!after.tables.some(table => table.name === name)) throw new Error('Sync tables were not created');
+        verifyInventory({ tables: before.tables.filter(table => tableIdentity(table.name) !== 'public.app_schema_migrations') }, after);
+        for (const name of ['channel_sync_state', 'sync_runs']) if (!after.tables.some(table => tableIdentity(table.name) === 'public.' + name)) throw new Error('Sync tables were not created');
         const report = { verifiedAt: new Date().toISOString(), applied, originalTablesUnchanged: true, before, after };
         json(path.join(stageRoot, applied.length ? 'migration-report.json' : 'migration-replay-report.json'), report);
         console.log(JSON.stringify({ applied, originalTablesUnchanged: true, syncSchemaReady: true }));
@@ -260,7 +246,7 @@ async function productionMigrate() {
         try {
             applied = await applyMigrations(client.query.bind(client), undefined, {
                 before: async query => {
-                    await query(`LOCK TABLE ${manifest.tables.map(table => 'public.' + quote(table.name)).join(',')} IN SHARE MODE`);
+                    await query(`LOCK TABLE ${manifest.tables.map(table => tableSql(table.name)).join(',')} IN SHARE MODE`);
                     verifyInventory(manifest, await inventory(query));
                 },
                 after: async query => { verifyInventory(manifest, await inventory(query)); },
@@ -337,10 +323,58 @@ async function verify() {
     } finally { await source.end(); await target.end(); }
 }
 
-const actions: Record<string, () => Promise<void>> = { backup, prepare, migrate, sync: liveSync, verify, start, stop,
+// Rehearsal artifacts never replace the original verified stage or its backup pointer.
+const rehearsalPointer = path.join(stageRoot, 'rehearsal-backup.json');
+async function stageBackup() {
+    const stage = await openVerifiedStage(root, { runId });
+    const state = read<Stage>(stateFile);
+    try {
+        await stage.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        const snapshot = String((await stage.query<{ id: string }>('SELECT pg_export_snapshot() AS id')).rows[0].id);
+        const counts = await inventory(stage.query);
+        const directory = path.join(stageRoot, 'backups', Date.now() + '-' + randomBytes(6).toString('hex'));
+        fs.mkdirSync(directory, { recursive: true });
+        const archive = path.join(directory, 'application.dump');
+        const version = String((await stage.query<{ server_version: string }>('SHOW server_version')).rows[0].server_version);
+        await command('pg_dump', ['--format=custom', '--schema=public', '--schema=analytics_v2', '--no-owner', '--no-acl', '--no-tablespaces', '--snapshot=' + snapshot, '--file=' + archive],
+            { ...connectionEnv(`postgresql://tiktok_staging:${state.password}@127.0.0.1:${state.port}/${state.database}`), PGSSLMODE: 'disable', PGHOSTADDR: '127.0.0.1', PGOPTIONS: '-c default_transaction_read_only=on' });
+        await stage.query('ROLLBACK');
+        const manifest: Backup = { ...counts, archive: path.relative(root, archive), sha256: createHash('sha256').update(fs.readFileSync(archive)).digest('hex'), createdAt: new Date().toISOString(), scope: 'local staging public and analytics_v2', sourceVersion: version };
+        json(path.join(directory, 'manifest.json'), manifest);
+        json(rehearsalPointer, manifest);
+        console.log(JSON.stringify({ backup: manifest.archive, sha256: manifest.sha256, tables: manifest.tables }));
+    } finally { await stage.close(); }
+}
+async function stageRestoreBackup() {
+    const stage = await openVerifiedStage(root, { runId });
+    await stage.close();
+    const state = read<Stage>(stateFile), manifest = read<Backup>(rehearsalPointer);
+    const archive = insideLocal(path.resolve(root, manifest.archive));
+    insideLocal(fs.realpathSync(archive));
+    if (createHash('sha256').update(fs.readFileSync(archive)).digest('hex') !== manifest.sha256) throw new Error('Rehearsal backup checksum mismatch');
+    const database = 'tiktok_rehearsal_' + Date.now() + '_' + randomBytes(6).toString('hex');
+    const admin = stagePool(state, 'postgres');
+    try { await admin.query(`CREATE DATABASE ${quote(database)} TEMPLATE template0`); } finally { await admin.end(); }
+    const pool = stagePool(state, database);
+    try {
+        const toc = await command('pg_restore', ['--list', archive]);
+        if (/SCHEMA - public\b/.test(toc)) await pool.query('DROP SCHEMA public');
+        await command('pg_restore', ['--exit-on-error', '--single-transaction', '--no-owner', '--no-acl', '--no-tablespaces', '--dbname=' + database, archive],
+            { ...connectionEnv(`postgresql://tiktok_staging:${state.password}@127.0.0.1:${state.port}/${database}`), PGSSLMODE: 'disable', PGHOSTADDR: '127.0.0.1' });
+        verifyInventory(manifest, await inventory(pool.query.bind(pool)), true);
+        const invalid = await pool.query(`SELECT conname FROM pg_constraint c JOIN pg_namespace n ON n.oid=c.connamespace WHERE n.nspname IN ('public','analytics_v2') AND c.contype IN ('f','c') AND NOT c.convalidated`);
+        if (invalid.rows.length) throw new Error('Restored constraints are not validated');
+        const client = await pool.connect();
+        try { await purgeExpiredRestoredData(client.query.bind(client)); } finally { client.release(); }
+        json(path.join(stageRoot, database + '-restore-report.json'), { database, backupSha256: manifest.sha256, verifiedAt: new Date().toISOString(), exactTableVerification: true, constraintsValidated: true, prePurgeExactTableVerification: true, retentionPurgedBeforeReaders: true, readerEnabled: false, tables: manifest.tables });
+        console.log(JSON.stringify({ database, exactTableVerification: true, constraintsValidated: true, retentionPurgedBeforeReaders: true, readerEnabled: false }));
+    } finally { await pool.end(); }
+}
+
+const actions: Record<string, () => Promise<void>> = { 'stage-backup': stageBackup, 'stage-restore-backup': stageRestoreBackup, backup, prepare, migrate, sync: liveSync, verify, start, stop,
     'production-backup': () => backup(false), 'production-migrate': productionMigrate, 'security-check': securityCheck };
 const action = actions[process.argv[2]];
-if (!action) throw new Error('Usage: staging.ts backup|prepare|migrate|sync|verify|start|stop|production-backup|production-migrate');
+if (!action) throw new Error('Usage: staging.ts backup|prepare|migrate|sync|verify|start|stop|stage-backup|stage-restore-backup|production-backup|production-migrate');
 action().catch(error => {
     let message = error instanceof Error ? error.message : 'Staging operation failed';
     for (const secret of [process.env.DATABASE_URL, process.env.RAPIDAPI_KEY, process.env.DATABASE_URL ? decodeURIComponent(new URL(process.env.DATABASE_URL).password) : null]) {

@@ -21,6 +21,8 @@ export async function openVerifiedStage(root: string, options: Options = {}): Pr
     const backup = read(paths.backupPointer), restore = read(paths.restoreReport);
     if (!backup || typeof backup.archive !== 'string' || backup.sha256 !== state.backupSha256 ||
       !restore || restore.backupSha256 !== state.backupSha256 || restore.database !== state.database || restore.exactTableVerification !== true) throw Error();
+    const includesV2 = Array.isArray(restore.tables) && restore.tables.some((table: {name?: string})=>table.name?.startsWith('analytics_v2.'));
+    if (includesV2 && restore.retentionPurgedBeforeReaders!==true) throw Error();
     const archive = path.resolve(root, backup.archive);
     const relative = path.relative(paths.local, archive);
     if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw Error();
