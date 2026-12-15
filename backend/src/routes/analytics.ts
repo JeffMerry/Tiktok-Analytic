@@ -3,10 +3,25 @@ import db from '../config/db';
 import { createImageProxyRouter } from '../services/imageProxy';
 import { getGrowth } from '../services/growth';
 import { parseDays, reportingDate } from '../services/reporting';
+import { getOverview } from '../services/overview';
 
 const router = Router();
 
 router.use(createImageProxyRouter());
+
+router.get('/overview/:username', async (req: Request, res: Response) => {
+    let days: number;
+    try { days = parseDays(req.query.days); }
+    catch (error) { return res.status(400).json({ status: 'Error', message: (error as Error).message }); }
+    try {
+        const data = await getOverview(String(req.params.username), days);
+        if (!data) return res.status(404).json({ status: 'Error', message: 'ไม่พบช่องในระบบ' });
+        res.json({ status: 'Success', data });
+    } catch (error) {
+        console.error('Overview report failed', error);
+        res.status(500).json({ status: 'Error', message: 'ไม่สามารถโหลดรายงานภาพรวมได้' });
+    }
+});
 
 // Get Overview Statistics GET /api/analytics/channel/:username
 router.get('/channel/:username', async (req: Request, res: Response) => {

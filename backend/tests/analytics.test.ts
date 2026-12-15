@@ -24,7 +24,7 @@ after(async () => {
 
 test('invalid periods and calendar dates are rejected before querying the database', async () => {
     db.query = async () => { throw new Error('Database should not be called'); };
-    for (const path of ['/growth/demo?days=0', '/growth/demo?days=30x', '/channel/demo?days=366', '/calendar/demo?month=13', '/calendar/demo?year=1.5']) {
+    for (const path of ['/overview/demo?days=0', '/overview/demo?days=30x', '/growth/demo?days=0', '/growth/demo?days=30x', '/channel/demo?days=366', '/calendar/demo?month=13', '/calendar/demo?year=1.5']) {
         const response = await fetch(base + path);
         assert.equal(response.status, 400, path);
     }
