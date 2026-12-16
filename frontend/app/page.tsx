@@ -3,11 +3,12 @@
 import { useEffect, useState, useCallback, useRef} from "react";
 import { Sidebar } from "@/components/sidebar";
 import { Topbar } from "@/components/topbar";
-import { API_BASE_URL } from "@/lib/config";
+import { API_BASE_URL, IS_STAGING_V2 } from "@/lib/config";
 import { SyncStatusCard, ChannelSyncStatus } from "@/components/sync-status-card";
 import { AdminSyncDialog } from "@/components/admin-sync-dialog";
 import { OverviewDashboard, OverviewReport } from "@/components/overview-dashboard";
 import { canSendAdminToken } from "@/lib/admin-auth";
+import { assertV2 } from "@/src/services/api";
 import { LoadError } from "@/components/load-error";
 
 const STATUS_UNAVAILABLE_NOTICE = "อ่านสถานะการอัปเดตไม่ได้ ข้อมูลรายงานยังแสดงได้ตามปกติ";
@@ -31,7 +32,7 @@ export default function Page() {
   const fetchAnalytics = useCallback(async (isManualRefresh = false, signal?: AbortSignal) => {
     const currentRequest = ++requestId.current;
     try {
-      if (isManualRefresh) {
+      if (isManualRefresh && !IS_STAGING_V2) {
         if (!canSendAdminToken(API_BASE_URL, window.location.origin)) throw new Error("ต้องตั้งค่าเว็บไซต์และ API เป็น HTTPS ก่อนส่งรหัสผู้ดูแล");
         setIsRefreshing(true);
       } else {
@@ -41,7 +42,7 @@ export default function Page() {
 
       // หากเป็นการรีเฟรชข้อมูลแบบกดเอง (Manual Refresh)
       // ให้สั่งยิง API สแครปข้อมูลสดล่าสุดจาก TikTok เข้า Database ก่อน
-      if (isManualRefresh) {
+      if (isManualRefresh && !IS_STAGING_V2) {
         setRefreshSuccess(false);
         setSyncNotice(null);
         try {
@@ -73,6 +74,7 @@ export default function Page() {
       if (!channelRes.ok || !channelResult.data?.period || !channelResult.data?.quality) {
         throw new Error(channelResult.message || "ข้อมูลภาพรวมไม่ครบ กรุณาลองโหลดใหม่");
       }
+      assertV2(channelResult);
       setData(channelResult.data);
       setError(null);
 
@@ -156,7 +158,7 @@ export default function Page() {
             <div className="space-y-6">
               <OverviewDashboard data={data} selectedPeriod={selectedPeriod} onPeriodChange={handlePeriodChange}
                 isLoading={loading} isRefreshing={isRefreshing || syncStatus?.running === true} refreshSuccess={refreshSuccess}
-                onRefresh={() => adminToken.current ? void fetchAnalytics(true) : setAuthorizeOpen(true)} />
+                onRefresh={() => IS_STAGING_V2 ? void fetchAnalytics(false) : adminToken.current ? void fetchAnalytics(true) : setAuthorizeOpen(true)} />
               <SyncStatusCard status={syncStatus} />
               {hasAdminToken && <button type="button" onClick={() => { adminToken.current = ""; setHasAdminToken(false); }} className="text-xs text-muted-foreground">ล้างรหัสผู้ดูแลจากแท็บนี้</button>}
             </div>

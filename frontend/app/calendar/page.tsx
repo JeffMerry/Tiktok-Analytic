@@ -8,13 +8,15 @@ import { LoadError } from "@/components/load-error";
 import { TopVideosCard, type TopVideoItem } from "@/components/stats/top-videos-card";
 import { getCalendarData, type CalendarVideoItem, type YearMonthStat } from "@/src/services/api";
 
+import { IS_STAGING_V2 } from "@/lib/config";
+import { formatMetric, formatCompactMetric, sumMetrics, percentMetric, imageSource } from "@/lib/metrics";
 const months = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
 const weekdays = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
-const number = (value: number) => Number(value).toLocaleString("th-TH");
-const compact = (value: number) => Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(value);
-const postedTime = (video: CalendarVideoItem) => new Date(video.posted_at).toLocaleTimeString("th-TH", {
+const number = formatMetric;
+const compact = formatCompactMetric;
+const postedTime = (video: CalendarVideoItem) => video.posted_at ? new Date(video.posted_at).toLocaleTimeString("th-TH", {
   timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hour12: false,
-});
+}) : "—";
 function bangkokToday() {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
   const part = (type: string) => Number(parts.find(item => item.type === type)?.value);
@@ -22,12 +24,12 @@ function bangkokToday() {
 }
 function mapVideo(video: CalendarVideoItem, index: number): TopVideoItem {
   return {
-    id: video.video_id, rank: index + 1, title: video.caption || "ไม่มีคำบรรยาย", thumbnail: video.cover_url,
-    duration: video.duration > 0 ? `${Math.floor(video.duration / 60)}:${String(video.duration % 60).padStart(2, "0")}` : "—",
-    date: new Date(video.posted_at).toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "medium" }),
-    postedTime: postedTime(video), views: Number(video.views), viewsFormatted: compact(Number(video.views)),
-    likes: compact(Number(video.likes)), comments: compact(Number(video.comments)), shares: compact(Number(video.shares)),
-    engagementRate: `${Number(video.engagement_rate).toFixed(2)}%`,
+    id: String(video.id), rank: index + 1, title: video.caption || "ไม่มีคำบรรยาย", thumbnail: imageSource(video.cover_url),
+    duration: video.duration != null && video.duration > 0 ? `${Math.floor(video.duration / 60)}:${String(video.duration % 60).padStart(2, "0")}` : "—",
+    date: video.posted_at ? new Date(video.posted_at).toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "medium" }) : "ไม่ทราบวันเผยแพร่",
+    postedTime: postedTime(video), views: video.views, viewsFormatted: compact(video.views),
+    likes: compact(video.likes), comments: compact(video.comments), shares: compact(video.shares),
+    engagementRate: percentMetric(video.engagement_rate),
     url: `https://www.tiktok.com/@jjayallday/video/${video.video_id}`,
   };
 }
@@ -77,8 +79,8 @@ export default function CalendarPage() {
   const today = bangkokToday();
   const currentMonth = today.year === activeYear && today.month === activeMonthIndex + 1;
   const activeVideos = viewMode === "Year" ? videos : videosByDay[day] || [];
-  const totalViews = activeVideos.reduce((sum, video) => sum + Number(video.views), 0);
-  const totalLikes = activeVideos.reduce((sum, video) => sum + Number(video.likes), 0);
+  const totalViews = sumMetrics(activeVideos.map(video=>video.views));
+  const totalLikes = sumMetrics(activeVideos.map(video=>video.likes));
   const dateLabel = `${viewMode === "Month" ? `${day} ` : ""}${months[activeMonthIndex]} ${activeYear + 543}`;
 
   function navigate(direction: number) {
@@ -107,7 +109,7 @@ export default function CalendarPage() {
                 <button type="button" onClick={() => { setActiveYear(today.year); setActiveMonthIndex(today.month - 1); setSelectedDay(today.day); }} className="calendar-control px-3">วันนี้</button>
               </div>
               <div role="group" aria-label="มุมมองปฏิทิน" className="flex gap-1">
-                {(["Month", "Year"] as const).map(mode => <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}
+                {((IS_STAGING_V2 ? ["Month"] : ["Month", "Year"]) as ("Month" | "Year")[]).map(mode => <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}
                   className={`min-h-11 rounded-lg px-4 text-sm font-medium transition-colors ${viewMode === mode ? "bg-action text-white" : "text-muted-foreground hover:bg-secondary hover:text-foreground"}`}>{mode === "Month" ? "เดือน" : "ปี"}</button>)}
               </div>
             </div>
@@ -137,7 +139,7 @@ export default function CalendarPage() {
                     return <button key={index} type="button" aria-label={`${cellDay} ${months[activeMonthIndex]} ${activeYear + 543}${!loading && !error ? ` ${clips.length} คลิป` : ""}${isToday ? " วันนี้" : ""}`} aria-pressed={cellDay === day} onClick={() => setSelectedDay(cellDay)}
                       className={`calendar-day min-w-0 text-left transition-colors ${cellDay === day ? "bg-secondary ring-1 ring-inset ring-primary" : "hover:bg-secondary/60"}`}>
                       <span className={`self-start text-sm tabular-nums ${isToday ? "border-b-2 border-chart-2 font-semibold" : ""}`}>{cellDay}</span>
-                      <span className="mt-2 block text-xs text-muted-foreground">{!loading && !error && clips.length > 0 ? <><span className="sm:hidden">{clips.length} คลิป</span><span className="hidden sm:block">{postedTime(clips[0])} • {compact(Number(clips[0].views))} วิว</span></> : <span aria-hidden="true">&nbsp;</span>}</span>
+                      <span className="mt-2 block text-xs text-muted-foreground">{!loading && !error && clips.length > 0 ? <><span className="sm:hidden">{clips.length} คลิป</span><span className="hidden sm:block">{postedTime(clips[0])} • {compact(clips[0].views)} วิว</span></> : <span aria-hidden="true">&nbsp;</span>}</span>
                       {clips.length > 0 && <span className="mt-1 hidden truncate text-xs text-muted-foreground sm:block">{clips[0].caption || "ไม่มีคำบรรยาย"}</span>}
                       {clips.length > 1 && <span className="mt-1 hidden text-xs text-muted-foreground sm:block">อีก {clips.length - 1} คลิป</span>}
                     </button>;

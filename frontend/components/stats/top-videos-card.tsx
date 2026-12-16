@@ -3,9 +3,10 @@ import { useState } from "react";
 import Link from "next/link";
 import { Clapperboard, ArrowUpRight, Heart, MessageCircle, Share2 } from "lucide-react";
 import { ExpandableCaption } from "@/components/expandable-caption";
+import type { Metric } from "@/lib/metrics";
 export interface TopVideoItem {
  id: string; rank: number; title: string; thumbnail: string; duration: string; date: string; postedTime: string;
- views: number; viewsFormatted: string; likes: string; comments: string; shares: string; engagementRate: string;
+ views: Metric; viewsFormatted: string; likes: string; comments: string; shares: string; engagementRate: string;
  url?: string;
  sharesPerThousand?: string;
 }
@@ -31,7 +32,7 @@ export function TopVideosCard({ videos = [], viewAllHref = "/videos", onViewAll,
        <div className="min-w-0 flex-1">
          <ExpandableCaption key={video.title} as={VideoHeading} text={video.title} href={video.url} />
          <p className="mt-1 text-xs text-muted-foreground">{video.date} เวลา {video.postedTime}</p>
-         <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2"><p className="font-display text-lg font-semibold tabular-nums">{video.viewsFormatted}<span className="ml-1.5 font-sans text-xs font-normal text-muted-foreground">วิว</span></p><span className="text-xs text-muted-foreground">ER {video.engagementRate}</span></div>
+         <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2"><p className="break-all font-display text-lg font-semibold tabular-nums">{video.viewsFormatted}<span className="ml-1.5 font-sans text-xs font-normal text-muted-foreground">วิว</span></p><span className="text-xs text-muted-foreground">ER {video.engagementRate}</span></div>
          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-muted-foreground">
            <span className="inline-flex items-center gap-1" aria-label={`${video.likes} ไลก์`}><Heart size={12}/>{video.likes}</span><span className="inline-flex items-center gap-1" aria-label={`${video.comments} ความคิดเห็น`}><MessageCircle size={12}/>{video.comments}</span><span className="inline-flex items-center gap-1" aria-label={`${video.shares} แชร์`}><Share2 size={12}/>{video.shares}</span>
          </div>

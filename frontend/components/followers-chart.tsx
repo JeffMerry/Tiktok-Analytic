@@ -6,10 +6,11 @@ import {
   XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine,
 } from "recharts";
 
+import { type Metric, safeChartNumber, formatMetric } from "@/lib/metrics";
 interface FollowerPoint {
   date: string;
-  followersTotal: number | null;
-  followers: number | null;
+  followersTotal: Metric;
+  followers: Metric;
 }
 
 const formatDate = (value: string, full = false) => new Date(`${value}T12:00:00+07:00`)
@@ -25,7 +26,9 @@ export function FollowersChart({ points, loading = false }: { points: FollowerPo
   const cumulative = view === "total";
   const dataKey = cumulative ? "followersTotal" : "followers";
   const label = cumulative ? "ผู้ติดตามสะสม" : "ผู้ติดตามเพิ่มสุทธิรายวัน";
-  const hasData = points.some(point => point[dataKey] != null);
+  const chartPoints = points.map(point => ({ ...point, followersTotal: safeChartNumber(point.followersTotal), followers: safeChartNumber(point.followers) }));
+  const hasData = chartPoints.some(point => point[dataKey] != null);
+  const unsafePoints = points.filter(point => point[dataKey] != null && safeChartNumber(point[dataKey]) === null);
 
   const axes = <>
     <CartesianGrid stroke="var(--border)" strokeDasharray="3 5" vertical={false} />
@@ -64,23 +67,24 @@ export function FollowersChart({ points, loading = false }: { points: FollowerPo
       {!hasData ? <p className="flex h-full items-center justify-center text-sm text-muted-foreground">
         {cumulative ? "ยังไม่มีประวัติผู้ติดตามในช่วงที่เลือก" : "ยังไม่มีข้อมูลสองวันติดกันสำหรับคำนวณผลต่างรายวัน"}
       </p> : <ResponsiveContainer width="100%" height="100%">
-        {cumulative ? <LineChart data={points} margin={{ top: 12, right: 18, left: 0, bottom: 0 }}>
+        {cumulative ? <LineChart data={chartPoints} margin={{ top: 12, right: 18, left: 0, bottom: 0 }}>
           {axes}
           <Line type="linear" dataKey="followersTotal" stroke="var(--chart-2)" strokeWidth={2.5}
             dot={{ r: 3, strokeWidth: 2, fill: "var(--card)" }}
             activeDot={{ r: 5, stroke: "var(--card)", strokeWidth: 2 }}
             connectNulls={false} isAnimationActive={false} />
-        </LineChart> : <BarChart data={points} margin={{ top: 12, right: 18, left: 0, bottom: 0 }}>
+        </LineChart> : <BarChart data={chartPoints} margin={{ top: 12, right: 18, left: 0, bottom: 0 }}>
           {axes}
           <ReferenceLine y={0} stroke="var(--muted-foreground)" />
           <Bar dataKey="followers" fill="var(--chart-2)" maxBarSize={52} radius={[3, 3, 0, 0]} isAnimationActive={false}>
-            {points.map(point => <Cell key={point.date} fill={(point.followers ?? 0) < 0 ? "var(--chart-3)" : "var(--chart-2)"} />)}
+            {chartPoints.map(point => <Cell key={point.date} fill={(point.followers ?? 0) < 0 ? "var(--chart-3)" : "var(--chart-2)"} />)}
           </Bar>
         </BarChart>}
       </ResponsiveContainer>}
       </div>
       {loading && <div aria-hidden="true" className="absolute inset-0 flex items-center justify-center border-b border-border bg-muted/40 text-sm text-muted-foreground">กำลังโหลดกราฟ…</div>}
     </div>
+    {unsafePoints.length > 0 && <details className="mt-3 text-xs text-muted-foreground"><summary>มี {unsafePoints.length} วันที่ตัวเลขเกินช่วงที่กราฟแสดงได้อย่างแม่นยำ ดูค่าจริง</summary><dl className="mt-2 space-y-1">{unsafePoints.map(point=><div key={point.date} className="flex flex-wrap justify-between gap-2"><dt>{formatDate(point.date,true)}</dt><dd>{formatMetric(point[dataKey])} คน</dd></div>)}</dl></details>}
     <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
       {cumulative
         ? "แกนตั้งแสดงยอดผู้ติดตามสะสมและอาจไม่เริ่มที่ศูนย์ วันที่ไม่มีข้อมูลเว้นเส้นว่าง"

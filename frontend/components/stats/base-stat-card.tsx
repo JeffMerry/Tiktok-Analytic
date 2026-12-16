@@ -1,9 +1,10 @@
 "use client";
 import React from "react";
 import { ArrowUp, ArrowDown } from "lucide-react";
+import { type Metric, metricSign, formatMetric } from "@/lib/metrics";
 import { cn } from "@/lib/utils";
 export interface BaseStatCardProps {
- title: string; value: string | number; change?: number | null; comparisonText?: string; fromValueText?: string;
+ title: string; value: string | number; change?: Metric; comparisonText?: string; fromValueText?: string;
  sparklineData?: number[]; icon?: React.ElementType; iconBgColor?: string; iconColor?: string; sparklineColor?: string; className?: string;
  showChange?: boolean;
  loading?: boolean;
@@ -23,8 +24,8 @@ export function BaseStatCard({ title, value, change = null, comparisonText, from
      {loading && <span aria-hidden="true" className="absolute inset-y-0 left-0 w-24 max-w-full rounded bg-secondary" />}
    </div>
    {showChange && <div aria-hidden={loading} className={cn("mt-2 flex min-h-6 items-center gap-1 text-xs font-medium", loading && "invisible")}>
-     {change !== null && <span className={cn("flex items-center gap-1",change >= 0 ? "text-success" : "text-destructive")}>
-       {change >= 0 ? <ArrowUp size={13}/> : <ArrowDown size={13}/>}{change > 0 ? "+" : ""}{change}%
+     {change !== null && <span className={cn("flex items-center gap-1",metricSign(change) >= 0 ? "text-success" : "text-destructive")}>
+       {metricSign(change) >= 0 ? <ArrowUp size={13}/> : <ArrowDown size={13}/>}{metricSign(change) > 0 ? "+" : ""}{formatMetric(change)}%
      </span>}
    </div>}
    <MiniSparkline data={sparklineData} color={sparklineColor}/>

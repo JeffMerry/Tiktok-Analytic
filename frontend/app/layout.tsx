@@ -33,9 +33,9 @@ export default function RootLayout({
       </head>
       <body className="min-h-full flex flex-col bg-background text-foreground">
         <a href="#main-content" className="skip-link">ข้ามไปยังเนื้อหา</a>
+        {process.env.NEXT_PUBLIC_DATA_MODE === "staging-v2" && <p role="status" className="border-b border-border bg-card px-4 py-2 text-center text-xs text-muted-foreground">Staging · ข้อมูลสำหรับทดสอบ · ปิดการดึงข้อมูลสด</p>}
         {children}
       </body>
     </html>
   );
 }
-

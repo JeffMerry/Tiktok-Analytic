@@ -5,22 +5,11 @@ import { Sidebar } from "@/components/sidebar";
 import { Topbar } from "@/components/topbar";
 import { TopVideosCard, TopVideoItem } from "@/components/stats/top-videos-card";
 import { LoadError } from "@/components/load-error";
-import type { VideoItem } from "@/src/services/api";
+import { videoPageData, type VideoItem } from "@/src/services/api";
 import { API_BASE_URL } from "@/lib/config";
-
-function formatNumber(num: number): string {
-  if (num >= 1_000_000) return (num / 1_000_000).toFixed(2) + "M";
-  if (num >= 1_000) return (num / 1_000).toFixed(1) + "K";
-  return num.toString();
-}
+import { type Metric, formatMetric, metricInteger, formatCompactMetric, percentMetric, imageSource } from "@/lib/metrics";
 
 function mapApiVideoToTopVideo(video: VideoItem, rank: number): TopVideoItem {
-  const views = Number(video.views_count || 0);
-  const likes = Number(video.likes_count || 0);
-  const comments = Number(video.comments_count || 0);
-  const shares = Number(video.shares_count || 0);
-  const er = Number(video.engagement_rate || 0);
-
   const postedDate = video.posted_at ? new Date(video.posted_at) : null;
   const dateFormatted = postedDate?.toLocaleDateString("th-TH", {
     timeZone: "Asia/Bangkok",
@@ -35,26 +24,26 @@ function mapApiVideoToTopVideo(video: VideoItem, rank: number): TopVideoItem {
     hour12: false,
   }) ?? "—";
 
-  const durSec = typeof video.duration === "number" ? video.duration : parseInt(video.duration) || 0;
+  const durSec = video.duration ?? 0;
   const durMins = Math.floor(durSec / 60);
   const durRemSec = durSec % 60;
   const durationFormatted = `${durMins.toString().padStart(2, "0")}:${durRemSec.toString().padStart(2, "0")}`;
 
   return {
-    id: video.tiktok_video_id || String(rank),
+    id: String(video.id ?? video.tiktok_video_id),
     rank: rank,
     url: video.tiktok_video_id ? `https://www.tiktok.com/@jjayallday/video/${video.tiktok_video_id}` : undefined,
     title: video.caption || "ไม่มีคำบรรยาย",
-    thumbnail: video.cover_url || "",
+    thumbnail: imageSource(video.cover_url),
     duration: durationFormatted !== "00:00" ? durationFormatted : "—",
     date: dateFormatted,
     postedTime: timeFormatted,
-    views: views,
-    viewsFormatted: formatNumber(views),
-    likes: formatNumber(likes),
-    comments: formatNumber(comments),
-    shares: formatNumber(shares),
-    engagementRate: `${er.toFixed(2)}%`,
+    views: video.views_count,
+    viewsFormatted: formatCompactMetric(video.views_count),
+    likes: formatCompactMetric(video.likes_count),
+    comments: formatCompactMetric(video.comments_count),
+    shares: formatCompactMetric(video.shares_count),
+    engagementRate: percentMetric(video.engagement_rate),
   };
 }
 
@@ -62,7 +51,7 @@ export default function VideosPage() {
   const [videos, setVideos] = useState<TopVideoItem[]>([]);
   const [page, setPage] = useState<number>(0);
   const [hasMore, setHasMore] = useState<boolean>(true);
-  const [totalCount, setTotalCount] = useState<number>(0);
+  const [totalCount, setTotalCount] = useState<Metric>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
   const [error, setError] = useState<{ page: number } | null>(null);
@@ -84,7 +73,7 @@ export default function VideosPage() {
         { signal: controller.signal },
       );
       if (!response.ok) throw new Error("Video page unavailable");
-      const result = await response.json();
+      const result = videoPageData(await response.json());
       if (!Array.isArray(result.data)) throw new Error("Invalid video response");
       if (controller.signal.aborted) return;
 
@@ -97,7 +86,7 @@ export default function VideosPage() {
       });
       if (result.pagination) setTotalCount(result.pagination.total ?? 0);
       setHasMore(mapped.length > 0 && (result.pagination
-        ? result.pagination.page < result.pagination.totalPages
+        ? BigInt(result.pagination.page) < (metricInteger(result.pagination.totalPages) ?? BigInt(0))
         : mapped.length === 20));
       // Advance only after a successful response. Retry keeps the same page.
       setPage(pageNum);
@@ -139,7 +128,7 @@ export default function VideosPage() {
     <div className="flex min-h-svh bg-background">
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar rightContent={page > 0 && <span className="text-sm text-muted-foreground">{totalCount.toLocaleString("th-TH")} คลิปที่ติดตาม</span>} />
+        <Topbar rightContent={page > 0 && <span className="text-sm text-muted-foreground">{formatMetric(totalCount)} คลิปที่ติดตาม</span>} />
         <main id="main-content" tabIndex={-1} className="flex-1 space-y-6 px-4 py-7 pb-24 sm:px-6 lg:px-10 lg:pb-8">
           {loading && videos.length === 0 && <p role="status" className="py-12 text-sm text-muted-foreground">กำลังโหลดคลิป…</p>}
           {videos.length > 0 && <TopVideosCard videos={videos} library />}
