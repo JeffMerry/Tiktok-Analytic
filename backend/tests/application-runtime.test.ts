@@ -43,3 +43,16 @@ test('staging-v2 blocks old analytics routes and legacy runtime does not expose 
   assert.deepEqual(f.sql,[]);
  }
 });
+
+test('health identifies a valid deployed release without exposing environment values',async()=>{
+ const before=process.env.RELEASE_SHA;
+ try{
+  for(const value of ['a'.repeat(40),'unit-invalid-sha']){
+   process.env.RELEASE_SHA=value;
+   await serve(runtime('legacy').value,async base=>{
+    const body=await (await fetch(base+'/health')).json();
+    assert.equal(body.releaseSha,value.length===40?value:undefined);
+   });
+  }
+ }finally{if(before===undefined)delete process.env.RELEASE_SHA;else process.env.RELEASE_SHA=before;}
+});

@@ -41,7 +41,9 @@ export function createApplication(runtime: DataRuntime, security: SecurityConfig
         res.setHeader('Cache-Control', 'no-store');
         try {
             const result = await query('SELECT NOW()');
-            res.json({ status: 'OK', db_time: result.rows[0].now, schedulerMode: runtime.config.schedulerMode, dataMode: runtime.mode });
+            res.json({ status: 'OK', db_time: result.rows[0].now, schedulerMode: runtime.config.schedulerMode, dataMode: runtime.mode,
+                ...(/^[a-f0-9]{40}$/.test(process.env.RELEASE_SHA || '') ? {releaseSha: process.env.RELEASE_SHA} : {}),
+            });
         } catch { res.status(503).json({ status: 'Error', message: 'Database unavailable' }); }
     });
     return application;

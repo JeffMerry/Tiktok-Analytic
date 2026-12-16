@@ -1,18 +1,13 @@
-
 name: Deploy TikTok Analytics Backend
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "backend/**"
-      - "frontend/**"
-      - ".github/workflows/checks.yml"
-      - ".github/scripts/**"
-      - ".github/workflows/deploy-backend.yml"
-
   workflow_dispatch:
+    inputs:
+      confirm_legacy_release:
+        description: 'Deploy the reviewed legacy artifact (does not enable v2 or migrate data)'
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,14 +18,25 @@ concurrency:
 
 jobs:
   configuration:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_legacy_release && vars.PRODUCTION_DEPLOYMENT_ENABLED == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
       - name: Validate production URLs
         env:
           PRODUCTION_API_URL: ${{ vars.PRODUCTION_API_URL }}
           PRODUCTION_FRONTEND_ORIGIN: ${{ vars.PRODUCTION_FRONTEND_ORIGIN }}
         run: node .github/scripts/validate-production-urls.cjs
+      - name: Require configured production reviewers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/environments/production" \
+            --jq '.protection_rules | any(.type == "required_reviewers" and (.reviewers | length > 0))' > "$RUNNER_TEMP/reviewer-gate"
+          test "$(cat "$RUNNER_TEMP/reviewer-gate")" = true
 
   checks:
     needs: configuration
@@ -38,14 +44,43 @@ jobs:
     with:
       public_api_url: ${{ vars.PRODUCTION_API_URL }}
 
-  deploy:
+  artifact:
     needs: checks
-    name: Deploy TikTok to DigitalOcean
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+        working-directory: backend
+      - run: npm run build
+        working-directory: backend
+      - name: Build immutable release
+        run: node .github/scripts/build-release.cjs "$RUNNER_TEMP/release" "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backend-${{ github.sha }}
+          path: ${{ runner.temp }}/release/*
+          if-no-files-found: error
+          retention-days: 30
 
+  deploy:
+    needs: artifact
+    environment: production
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: backend-${{ github.sha }}
+          path: candidate
       - name: Configure SSH
         env:
           SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_KEY }}
@@ -54,76 +89,31 @@ jobs:
           set -euo pipefail
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
-
           printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/tiktok_ci
           chmod 600 ~/.ssh/tiktok_ci
-
           printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
-
-      - name: Deploy Backend
+      - name: Transfer and verify candidate before activating
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           PUBLIC_API_URL: ${{ vars.PRODUCTION_API_URL }}
           FRONTEND_ORIGIN: ${{ vars.PRODUCTION_FRONTEND_ORIGIN }}
         run: |
-          ssh -i ~/.ssh/tiktok_ci \
-            -o IdentitiesOnly=yes \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=yes \
-            "$VPS_USER@$VPS_HOST" bash -se -- "$GITHUB_SHA" "$PUBLIC_API_URL" "$FRONTEND_ORIGIN" <<'REMOTE'
           set -euo pipefail
-          expected_sha="$1"
-          public_api_url="$2"
-          frontend_origin="$3"
-
-          cd /home/jeff/apps/Tiktok-Analytic
-
-          echo "Pulling latest code..."
-          git pull --ff-only origin main
-          if [ "$(git rev-parse HEAD)" != "$expected_sha" ]; then
-            echo "Deployment revision changed; rerun checks for the current main revision."
-            exit 1
-          fi
-
-          cd backend
-
-          echo "Installing dependencies..."
-          npm ci
-
-          echo "Building TypeScript..."
-          npm run build
-
-          echo "Checking production configuration and migration checksums before restart..."
-          EXPECTED_PUBLIC_API_URL="$public_api_url" EXPECTED_FRONTEND_ORIGIN="$frontend_origin" node dist/productionPreflight.js
-
-          echo "Restarting TikTok Backend..."
-          pm2 restart ecosystem.config.cjs --only tiktok-analytics --update-env
-
-          echo "Waiting for Backend..."
-          ready=0
-
-          for i in $(seq 1 12); do
-            if curl --fail --silent --show-error \
-              --max-time 10 \
-              --output /dev/null \
-              http://127.0.0.1:5001/health; then
-              echo "TikTok Backend is ready!"
-              ready=1
-              break
-            fi
-
-            echo "Attempt $i failed. Retrying..."
-            sleep 5
-          done
-
-          if [ "$ready" -ne 1 ]; then
-            echo "Backend failed health check"
-            pm2 logs tiktok-analytics --lines 30 --nostream
-            exit 1
-          fi
-
-          pm2 save
-          echo "Deployment Success!"
+          release_root=/home/jeff/apps/tiktok-analytic-releases
+          incoming="$release_root/incoming/$GITHUB_SHA"
+          ssh_args=(-i ~/.ssh/tiktok_ci -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes)
+          ssh "${ssh_args[@]}" "$VPS_USER@$VPS_HOST" "mkdir -p '$incoming'"
+          scp "${ssh_args[@]}" "candidate/$GITHUB_SHA.tar.gz" "candidate/$GITHUB_SHA.json" \
+            .github/scripts/activate-release.cjs .github/scripts/verify-release-manifest.cjs \
+            "$VPS_USER@$VPS_HOST:$incoming/"
+          ssh "${ssh_args[@]}" "$VPS_USER@$VPS_HOST" bash -se -- "$GITHUB_SHA" "$PUBLIC_API_URL" "$FRONTEND_ORIGIN" <<'REMOTE'
+          set -euo pipefail
+          sha="$1"
+          release_root=/home/jeff/apps/tiktok-analytic-releases
+          incoming="$release_root/incoming/$sha"
+          ALLOW_LEGACY_DEPLOY=1 node "$incoming/activate-release.cjs" \
+            "$release_root" "$incoming/$sha.tar.gz" "$incoming/$sha.json" \
+            "$release_root/approvals/$sha.json" "$sha" "$2" "$3"
           REMOTE

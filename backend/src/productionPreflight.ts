@@ -43,7 +43,7 @@ if(require.main===module){
     }else if(args.length){
         console.error('Invalid preflight arguments');process.exitCode=1;
     }else{
-        void import('dotenv').then(m=>m.default.config({quiet:true})).then(()=>productionPreflight()).then(config=>{
+        void import('dotenv').then(m=>m.default.config({quiet:true,path:process.env.TIKTOK_RUNTIME_ENV_FILE||'.env',override:!!process.env.TIKTOK_RUNTIME_ENV_FILE})).then(()=>productionPreflight()).then(config=>{
             console.log(JSON.stringify({ready:true,scope:'legacy-configuration',...config}));process.exit(0);
         }).catch(error=>{
             console.error(error instanceof Error&&/^(Missing |Invalid |Production migration|SYNC_API_TOKEN|External scheduling|PUBLIC_API_URL|Production rate|Sync schema)/.test(error.message)
