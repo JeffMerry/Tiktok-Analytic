@@ -4,7 +4,7 @@ import { createHash } from 'crypto';
 import type { DatabaseQuery } from '../config/db';
 
 export async function applyMigrations(query: DatabaseQuery, directory = path.resolve(__dirname, '../../supabase/migrations'),
-    verify?: { before: (query: DatabaseQuery) => Promise<void>; after: (query: DatabaseQuery) => Promise<void> }) {
+    verify?: { before: (query: DatabaseQuery) => Promise<void>; after: (query: DatabaseQuery, applied: readonly string[]) => Promise<void> }) {
     const applied: string[] = [];
     await query('BEGIN');
     try {
@@ -26,7 +26,7 @@ export async function applyMigrations(query: DatabaseQuery, directory = path.res
             await query('INSERT INTO app_schema_migrations(version, checksum) VALUES($1,$2)', [file, checksum]);
             applied.push(file);
         }
-        await verify?.after(query);
+        await verify?.after(query, applied);
         await query('COMMIT');
         return applied;
     } catch (error) {

@@ -13,6 +13,8 @@ import { SyncService } from './services/syncService';
 import { TikwmProvider } from './services/tiktokApi';
 import { readSyncConfig } from './services/syncConfig';
 import { applyMigrations } from './services/migrations';
+import {applyVerifiedMigrations} from './ops/migrationVerification';
+import {validateMigrationApproval} from './ops/migrationApproval';
 import { RateLimiter } from './services/security';
 import { followImage, imageHosts } from './services/imageProxy';
 import { resolveStagePaths, validateStageState, stagePort } from './multiplatform/stagingPaths';
@@ -234,29 +236,46 @@ async function start() {
 }
 
 async function productionMigrate() {
-    if (!process.env.DATABASE_URL) throw new Error('Missing production DATABASE_URL');
+    if (process.env.ALLOW_PRODUCTION_MIGRATION !== '1' || !process.env.PRODUCTION_MIGRATION_APPROVAL_FILE)
+        throw Error('PRODUCTION_MIGRATION_APPROVAL_REQUIRED');
+    if (!process.env.DATABASE_URL || process.env.SYNC_SCHEDULER_MODE !== 'off')
+        throw Error('PRODUCTION_MIGRATION_MAINTENANCE_REQUIRED');
     const manifest = read<Backup>(path.join(local, 'production-backup.json'));
     const archive = insideLocal(path.join(root, manifest.archive));
-    if (Date.now() - new Date(manifest.createdAt).getTime() > 60 * 60 * 1000) throw new Error('Take a fresh production backup within one hour before migration');
-    if (createHash('sha256').update(fs.readFileSync(archive)).digest('hex') !== manifest.sha256) throw new Error('Production backup checksum mismatch');
-    const pool = new Pool({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 15000 });
+    insideLocal(fs.realpathSync(archive));
+    const age = Date.now() - new Date(manifest.createdAt).getTime();
+    if (!Number.isFinite(age) || age < 0 || age > 3600000)
+        throw Error('PRODUCTION_BACKUP_EXPIRED');
+    if (createHash('sha256').update(fs.readFileSync(archive)).digest('hex') !== manifest.sha256)
+        throw Error('PRODUCTION_BACKUP_MISMATCH');
+    const record = read<unknown>(process.env.PRODUCTION_MIGRATION_APPROVAL_FILE);
+    const expected = { databaseUrl: process.env.DATABASE_URL, releaseSha: process.env.RELEASE_SHA ?? '', backupSha256: manifest.sha256 };
+    const approval = validateMigrationApproval(record, expected);
+    const url = new URL(process.env.DATABASE_URL);
+    url.search = '';
+    const pool = new Pool({ connectionString: url.toString(), ssl: { rejectUnauthorized: true, servername: url.hostname }, options: '-c default_transaction_read_only=on', connectionTimeoutMillis: 15000 });
     try {
         const client = await pool.connect();
-        let applied: string[];
         try {
-            applied = await applyMigrations(client.query.bind(client), undefined, {
-                before: async query => {
-                    await query(`LOCK TABLE ${manifest.tables.map(table => tableSql(table.name)).join(',')} IN SHARE MODE`);
-                    verifyInventory(manifest, await inventory(query));
-                },
-                after: async query => { verifyInventory(manifest, await inventory(query)); },
-            });
-        } finally { client.release(); }
-        json(path.join(local, 'production-migration-report.json'), { completedAt: new Date().toISOString(), applied,
-            backup: manifest.archive, backupSha256: manifest.sha256, originalApplicationDataUnchanged: true,
-            automaticJobsStarted: false, deploymentPerformed: false });
-        console.log(JSON.stringify({ applied, originalApplicationDataUnchanged: true, automaticJobsStarted: false, deploymentPerformed: false }));
-    } finally { await pool.end(); }
+            const socket = (client as any).connection?.stream;
+            if (socket?.encrypted !== true || socket.authorized !== true)
+                throw Error('PRODUCTION_MIGRATION_TLS_UNVERIFIED');
+            const identity = (await client.query(`SELECT current_database() AS database,(SELECT system_identifier::text FROM pg_control_system()) AS instance`)).rows[0];
+            if (identity?.database !== approval.target.database || identity?.instance !== approval.target.instanceIdentity)
+                throw Error('PRODUCTION_MIGRATION_IDENTITY_MISMATCH');
+            validateMigrationApproval(record, expected);
+            await client.query('SET default_transaction_read_only=off');
+            const report = await applyVerifiedMigrations(client.query.bind(client), { baseline: manifest, directory: path.join(root, 'backend/supabase/migrations'), approvedMigrations: approval.migrations, approvedNewTables: approval.newEmptyTables, assertAuthorized: () => { validateMigrationApproval(record, expected); } });
+            json(path.join(local, 'production-migration-report.json'), { completedAt: new Date().toISOString(), ...report, backupSha256: manifest.sha256, automaticJobsStarted: false, deploymentPerformed: false });
+            console.log(JSON.stringify({ ...report, automaticJobsStarted: false, deploymentPerformed: false }));
+        }
+        finally {
+            client.release();
+        }
+    }
+    finally {
+        await pool.end();
+    }
 }
 
 async function securityCheck() {
