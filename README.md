@@ -164,3 +164,5 @@ Confirm production URLs, securely install server credentials, select one schedul
 Staged v2 HTTP serving now reads UUID publications directly, including new clips without legacy mappings, through a shared reader/sync database context. See [the staged reader contract and rehearsal](docs/runbooks/staged-serving-reader.md). The deployed frontend and production legacy mode remain unchanged.
 
 The frontend now supports an opt-in local v2 staging build with a private server-side bridge, exact metrics and UUID adapters. See [frontend staging setup and validation](docs/runbooks/frontend-staging-v2.md). Production remains on the default legacy build.
+
+Production v2 readiness now has an [offline preflight and policy/target verifier foundation](docs/runbooks/production-preflight.md). A pending record reports all six production gates as blocked without opening a production connection; this does not enable rollout.

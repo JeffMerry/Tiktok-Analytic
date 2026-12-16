@@ -9,6 +9,7 @@
     "inspect": "tsx src/inspect.ts",
     "check:sync-schema": "tsx src/checkSyncSchema.ts",
     "check:production": "tsx src/productionPreflight.ts",
+    "check:v2-release": "tsx src/productionPreflight.ts --v2-release",
     "security:keys": "tsx src/securityKeys.ts",
     "staging": "tsx src/staging.ts",
     "multiplatform": "tsx src/multiplatform/cli.ts",

@@ -10,7 +10,7 @@
 
 **Spec:** `docs/runbooks/production-rollout.md`, `docs/runbooks/production-monitoring.md`, `docs/runbooks/production-rollback.md`
 
-**Status:** เริ่มทำเฉพาะ reader/runtime core และซ้อม local staging ตาม [staged serving reader](../../runbooks/staged-serving-reader.md) แล้ว ยังไม่ได้ implement production target/release gates ทั้งแผน และไม่ได้อนุมัติ rollout
+**Status:** reader/runtime/frontend ผ่าน local staging แล้ว และทำ Task 1 verifier/policy/release-decision foundation พร้อม offline preflight ตาม [ผลตรวจและข้อจำกัด](../../runbooks/production-preflight.md) แล้ว ยังไม่มี production connector/runtime, artifact deployment หรือการอนุมัติ rollout
 
 ## Global constraints
 
@@ -54,10 +54,10 @@ type RunProgress = {
 
 **Produces:** `verifyProductionContext(config, connect) => Promise<VerifiedProductionContext>` และ `evaluateReleaseGates(evidence: Partial<ReleaseEvidence>) => ReleaseDecision` ใช้ target/approved evidence จาก operator config ฝั่ง server พร้อม injectable connection verifier สำหรับ tests `config` ต้องมี expected instance identity, TLS requirement, release SHA, binding และ approved migration/policy record; `connect` คืน database กับ observed identity/TLS/migration evidence สำหรับตรวจเทียบก่อนสร้าง context
 
-- [ ] เขียน failing tests: unknown/absent target identity, staging host ใน production context, workspace/provider/policy ไม่ตรง, policy ไม่มี allowed operation, release SHA/checksum ไม่ตรง ต้องได้ ready=false/ปฏิเสธโดยไม่มี write/upstream call
-- [ ] Implement verifier ที่ตรวจ host/TLS และ instance identity ตาม approved record บน connection เดียว/transaction context; staging verifier เดิมไม่เปลี่ยน
-- [ ] เพิ่ม policy evidence fields สำหรับ retention/history/derived operations/backup lifecycle โดยไม่เดาสิทธิ์จากการมี API key; empty evidence เป็น blocked
-- [ ] Run `node backend/node_modules/tsx/dist/cli.mjs --test backend/tests/production-context.test.ts` ให้ผ่าน; commit เฉพาะ context/preflight และ tests
+- [x] เขียน failing tests: unknown/absent target identity, staging host ใน production context, workspace/provider/policy ไม่ตรง, policy ไม่มี allowed operation, release SHA/checksum ไม่ตรง ต้องได้ ready=false/ปฏิเสธโดยไม่มี write/upstream call
+- [x] Implement verifier core (injected connector only) ที่ตรวจ host/TLS และ instance identity ตาม approved record บน connection เดียว/transaction context; staging verifier เดิมไม่เปลี่ยน
+- [x] เพิ่ม policy evidence fields สำหรับ retention/history/derived operations/backup lifecycle โดยไม่เดาสิทธิ์จากการมี API key; empty evidence เป็น blocked
+- [x] Run `node backend/node_modules/tsx/dist/cli.mjs --test backend/tests/production-context.test.ts` ให้ผ่าน; commit เฉพาะ context/preflight และ tests
 
 ตัวอย่าง assertion ของ pure gate:
 

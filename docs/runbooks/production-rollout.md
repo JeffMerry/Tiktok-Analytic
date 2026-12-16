@@ -1,13 +1,13 @@
 # Production rollout: TikTok v2
 
-สถานะวันที่ 16 ธันวาคม 2026: **NO-GO สำหรับ production v2** เอกสารนี้เป็นแผนเท่านั้น ไม่มีการ deploy, เรียก workflow, เปลี่ยน environment, เรียก API เพิ่ม หรืออ่าน/เขียนฐาน production ในรอบจัดทำแผน
+สถานะวันที่ 16 ธันวาคม 2026: **NO-GO สำหรับ production v2** reader/runtime/frontend staging และ [preflight foundation](production-preflight.md) ผ่านการทดสอบแล้ว แต่ยังไม่มี production connector/runtime หรือการอนุมัติ rollout ไม่มีการ deploy, เรียก workflow, เปลี่ยน production environment หรืออ่าน/เขียนฐาน production
 
 ## หลักฐานที่มี
 
 - Migration สำเนา 5,617 แถว, import ซ้ำ, crash/resume และ Overview 7/30/90 ผ่านบน local PostgreSQL
 - Runtime `staging-legacy` → drain → tail import → `staging-v2` → rollback ผ่าน รวม failure/retry
 - Live functional test: 3 requests, HTTP 200 ทั้งหมด, 63 คลิป/2 หน้า ค่าตรงกับแถวที่บันทึกและ cursor; ลบ cluster ชั่วคราวหลังตรวจ
-- Backend tests 101/101 และ build ผ่านในรอบ implementation ก่อนหน้า ไม่ได้รัน suite ใหม่เพื่อแก้เอกสารนี้
+- ล่าสุด backend tests 172/172 และ build ผ่าน รวม offline gates และ preflight แบบ read-only บนสำเนา PostgreSQL staging
 - ดู [หลักฐาน staging](multiplatform-staging.md) และ [ขอบเขต policy review](rapidapi-live-policy-review.md) หลักฐานเหล่านี้ไม่เท่ากับสิทธิ์เก็บข้อมูล production หรือการรับรอง runtime production
 
 ## Go / No-Go gates

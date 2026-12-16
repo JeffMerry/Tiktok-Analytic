@@ -12,6 +12,10 @@ export function productionUrl(value: string | undefined, label: string) {
 }
 
 export function validateProductionConfig(env: NodeJS.ProcessEnv = process.env) {
+    if ((env.SYNC_WRITER_MODE ?? 'legacy') !== 'legacy' || (env.DATA_READER_MODE ?? 'legacy') !== 'legacy') {
+        throw new Error('Invalid production data mode: v2 production runtime is not enabled');
+    }
+    if (env.STAGING_RUN_ID || env.STAGING_ROOT) throw new Error('Invalid production configuration: staging target markers are not allowed');
     for (const key of ['DATABASE_URL', 'RAPIDAPI_KEY', 'RAPIDAPI_HOST', 'ALLOWED_ORIGINS', 'SYNC_SCHEDULER_MODE', 'TRUST_PROXY_HOPS']) {
         if (!env[key]) throw new Error(`Missing ${key}`);
     }
