@@ -160,3 +160,7 @@ A separate ephemeral live TikTok test passed with 3 HTTP requests and 63 verifie
 Production v2 is **NO-GO** until its policy, runtime/reader, migration/deployment, monitoring and replay gates pass. The [production rollout plan](docs/runbooks/production-rollout.md) links the monitoring, rollback and readiness implementation plans. These are planning documents; no production rollout has been performed.
 
 Confirm production URLs, securely install server credentials, select one scheduling mode and verify the deployment health/status after rollout. Multi-channel selection remains follow-up work. Keep the prior application revision and database backup available for recovery; restoring a backup also removes subsequent writes.
+
+Staged v2 HTTP serving now reads UUID publications directly, including new clips without legacy mappings, through a shared reader/sync database context. See [the staged reader contract and rehearsal](docs/runbooks/staged-serving-reader.md). The deployed frontend and production legacy mode remain unchanged.
+
+The frontend now supports an opt-in local v2 staging build with a private server-side bridge, exact metrics and UUID adapters. See [frontend staging setup and validation](docs/runbooks/frontend-staging-v2.md). Production remains on the default legacy build.

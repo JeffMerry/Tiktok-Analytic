@@ -29,14 +29,14 @@
 
 1. `syncRuntime.ts` มีเพียง `legacy`, `staging-legacy`, `staging-v2` โหมด staging บังคับ local identity และ scheduler off **ห้ามแก้ guard หรือใช้ staging flag ชี้ production**
 2. `runtimeCutover.ts`/`replayStagedAccount` ใช้ checkpoint `stage_only`; ยังไม่มี production command ที่ได้รับอนุมัติ
-3. `routes/analytics.ts` อ่าน public tables ส่วน `readV2TikTokOverview.ts` เป็น parity adapter ที่ join legacy mappings จึงยังไม่ใช่ reader สำหรับคลิปใหม่ที่ v2 เขียนโดยตรง
+3. มี reader v2 ที่อ่าน UUID โดยตรงและ shared data runtime บน local staging แล้ว ดู [staged serving reader](staged-serving-reader.md) แต่ production/default frontend ยังใช้ public DTO เดิม ต้องทดสอบ frontend กับ exact counters และอนุมัติ production context ก่อนสลับ
 4. `imageProxy.ts` refresh cover/avatar ผ่าน `www.tikwm.com/api` และ UPDATE legacy metadata ได้จาก GET จึงต้องรวมใน inventory ของ writer/egress และ policy review ไม่ถือว่า RapidAPI request ledger ครอบคลุมเส้นทางนี้
 5. `/health` ตรวจ `SELECT NOW()` และ scheduler config เท่านั้น ไม่พิสูจน์ writer ownership, reader mode, release SHA หรือ freshness
 6. `.github/workflows/deploy-backend.yml` trigger เมื่อ push `main` และ backend/frontend paths เปลี่ยน; build ใน working directory ปัจจุบันก่อน preflight และไม่มี environment approval gate ในไฟล์นี้
 7. `productionPreflight.ts` ต้องการ checksum ของทุก migration ใน checkout; `staging.ts production-migrate` เปรียบเทียบ inventory รวม ledger ทั้งก่อนและหลัง แต่ migration เพิ่มแถวใน ledger จึงมี conflict ในตรรกะตรวจ migration ใหม่ ต้องแก้และทดสอบบนสำเนาก่อน ห้ามใช้ขั้นนี้กับ production ตามเอกสารปัจจุบัน
 8. Per-run pages/sweeps/errors ของ v2 ยังอยู่ใน cursor ที่เก็บล่าสุด 10 runs ต้องมี durable progress ก่อนรับปาก audit/replay ประวัติยาว ห้ามแทนข้อมูลที่ไม่ทราบด้วยศูนย์
 
-งานที่ต้อง implement เพื่อผ่าน gates อยู่ใน [readiness implementation plan](../superpowers/plans/2026-12-16-production-rollout-readiness.md) รอบนี้ไม่ได้ implement งานเหล่านั้น
+งานที่ต้อง implement เพื่อผ่าน gates อยู่ใน [readiness implementation plan](../superpowers/plans/2026-12-16-production-rollout-readiness.md) ทำเฉพาะ reader/runtime core บน staging ในรอบถัดจากเอกสารนี้ ส่วน production gates อื่นยังไม่ผ่าน
 
 ## Release record ที่ต้องจัดเตรียม
 

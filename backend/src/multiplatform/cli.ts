@@ -11,7 +11,7 @@ const stagingPolicyVersion = 'local-staging-parity-v1';
 export async function runCli(args: string[], root = path.resolve(__dirname, '../../..'), open = openVerifiedStage) {
   const [command, option] = args;
   const allowedOption = command==='stage-import' && ['--dry-run','--simulate-crash-before-checkpoint'].includes(option);
-  if (!['status','stage-migrate','stage-import','stage-verify','stage-cutover-rehearsal','stage-runtime-cutover-rehearsal'].includes(command) || args.length>2 || (option && !allowedOption)) throw new Error('Usage: multiplatform status|stage-migrate|stage-import [--dry-run|--simulate-crash-before-checkpoint]|stage-verify|stage-cutover-rehearsal|stage-runtime-cutover-rehearsal');
+  if (!['status','stage-migrate','stage-import','stage-verify','stage-cutover-rehearsal','stage-runtime-cutover-rehearsal','stage-serving-rehearsal'].includes(command) || args.length>2 || (option && !allowedOption)) throw new Error('Usage: multiplatform status|stage-migrate|stage-import [--dry-run|--simulate-crash-before-checkpoint]|stage-verify|stage-cutover-rehearsal|stage-runtime-cutover-rehearsal|stage-serving-rehearsal');
   const stage = await open(root);
   try {
     const paths = resolveStagePaths(root,process.env.STAGING_RUN_ID);
@@ -81,6 +81,11 @@ export async function runCli(args: string[], root = path.resolve(__dirname, '../
         const report={...stage.identity,...result,verifiedAt:new Date().toISOString(),provider:'synthetic'};
         save('runtime-cutover-report.json',report);console.log(JSON.stringify(report));return report;
       } finally {await worker.close();}
+    }
+    if(command==='stage-serving-rehearsal') {
+      const {runServingRehearsal}=await import('../ops/servingRehearsal');
+      const report=await runServingRehearsal(stage,root);
+      save('serving-reader-report.json',report);console.log(JSON.stringify(report));return report;
     }
     const verificationFile = path.join(paths.stageRoot,'multiplatform-verification-report.json');
     const previous = fs.existsSync(verificationFile) ? JSON.parse(fs.readFileSync(verificationFile,'utf8')) : null;

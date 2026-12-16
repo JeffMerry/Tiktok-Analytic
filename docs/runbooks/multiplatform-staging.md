@@ -113,7 +113,7 @@ Validation รอบ migration แรก: backend tests **80/80** และ Type
 
 ทั้งสอง staging modes ใช้ `STAGING_RUN_ID`, `SYNC_SCHEDULER_MODE=off` และ `SYNC_WORKSPACE_ID` ส่วน `staging-v2` ใช้ `SYNC_PROVIDER_ID=tiktok_rapidapi`, `SYNC_POLICY_VERSION` และ `SYNC_ACCESS_BASIS` ที่ตรงกับ policy ด้วย Facade ที่ใช้ TikWM adapter ปฏิเสธ provider ID อื่นก่อนเรียก API ส่วน fixture injection ระบุ provider จำลองได้โดยชัดเจน Policy import/verify เดิมไม่อนุญาต live sync และรอบนี้ไม่ได้เพิ่มสิทธิ์นั้นให้ production
 
-Modes นี้เลือก persistence ของ sync เท่านั้น หากเปิด application บน staging เพื่อทดสอบ analytics/UI ด้วย ต้องตั้ง database ฝั่ง reader ให้เป็น local stage เช่นกัน การซ้อม CLI ด้านล่างไม่เปิด application ไม่แก้ `backend/.env` และไม่มี upstream requests
+Shared data runtime รุ่นใหม่เลือกฐานเดียวสำหรับ sync, reader, health, rate limits และ image lookup โดยอัตโนมัติใน staging modes แล้ว ไม่ต้องชี้ `DATABASE_URL` ไปยัง stage แยกเอง ดู [staged serving reader](staged-serving-reader.md) สำหรับ versioned API และข้อจำกัดด้าน frontend การซ้อมเดิมด้านล่างใช้ provider จำลอง ไม่แก้ `backend/.env` และไม่มี upstream requests
 
 ### ผล PostgreSQL จริง
 

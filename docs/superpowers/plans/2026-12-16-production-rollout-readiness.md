@@ -10,7 +10,7 @@
 
 **Spec:** `docs/runbooks/production-rollout.md`, `docs/runbooks/production-monitoring.md`, `docs/runbooks/production-rollback.md`
 
-**Status:** แผนเท่านั้น ยังไม่ implement งานด้านล่างหรืออนุมัติ rollout
+**Status:** เริ่มทำเฉพาะ reader/runtime core และซ้อม local staging ตาม [staged serving reader](../../runbooks/staged-serving-reader.md) แล้ว ยังไม่ได้ implement production target/release gates ทั้งแผน และไม่ได้อนุมัติ rollout
 
 ## Global constraints
 
@@ -133,7 +133,7 @@ await assert.rejects(verifyReleaseManifest(candidate, {
 
 **Consumes:** verified context/binding, durable progress/quota/policy จาก Tasks 1–4
 
-- [ ] Reader tests: publication ใหม่จาก v2 ที่ไม่มี legacy mapping ต้องปรากฏ, UUID ไม่ปลอมเป็น legacy ID, BIGINT เกิน JS safe integer ไม่เสีย precision, NULL/expiry/workspace policy ถูกต้อง
+- [x] Reader tests (local staging): publication ใหม่จาก v2 ที่ไม่มี legacy mapping ต้องปรากฏ, UUID ไม่ปลอมเป็น legacy ID, BIGINT เกิน JS safe integer ไม่เสีย precision, NULL/expiry/workspace policy ถูกต้อง
 - [ ] Implement reader mode ที่ server เลือกและ compatible release ทั้งสองโหมดก่อนสลับ ownership; ห้ามใช้ imported parity adapter เป็น production reader โดยตรง
 - [ ] เพิ่ม pure `checkLegacyReplayCompatibility(dataset)` ที่คืน ReleaseDecision; tests INT overflow/required NULL/duration เศษมิลลิวินาที/ID ยาว/ambiguous identity/expired data ต้อง blocked
 - [ ] สร้าง production orchestration ที่ freeze→drain→tail→parity→writer+reader transition และ rollback freeze→drain→replay→parity→legacy โดยใช้ context ที่ Task 1 ออกให้ ไม่รับ stage marker แทน
