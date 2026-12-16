@@ -50,7 +50,7 @@ test('untracked images never trigger outbound traffic; tracked raster images get
     const url = base + '/proxy-image?url=' + encodeURIComponent('https://p16.tiktokcdn-eu.com/a');
     assert.equal((await fetch(url)).status, 404); assert.equal(requests, 0);
     tracked = true;
-    const result = await fetch(url); assert.equal(result.status, 200);
+    const result = await fetch(url); assert.equal(result.status, 200); assert.equal(result.headers.get('cache-control'), 'public, max-age=86400');
     assert.equal(result.headers.get('x-content-type-options'), 'nosniff'); assert.ok(result.headers.get('content-security-policy')?.includes('sandbox'));
 });
 
@@ -60,4 +60,24 @@ test('HTML and SVG cannot be served as images', async () => {
         response = { status: 200, headers: { 'content-type': type }, data: Buffer.from('<svg/>') };
         assert.equal((await fetch(base + '/proxy-image?url=' + encodeURIComponent('https://p16.tiktokcdn-eu.com/a'))).status, 502);
     }
+});
+
+test('scoped lookup and disabled refresh never invoke legacy queries or metadata fetches', async () => {
+    let calls=0, lookups=0;
+    const app=express();
+    app.use(createImageProxyRouter((async()=>{assert.fail('legacy query');}) as DatabaseQuery,
+        async()=>{calls++;return calls===1 ? {status:403,headers:{},data:Buffer.alloc(0)} : {status:200,headers:{'content-type':'image/jpeg'},data:Buffer.from([0xff,0xd8,0xff])};},
+        {consume:async()=>({allowed:true,retryAfter:1,remaining:1})},hosts,
+        {refreshAllowed:false,cacheMaxAgeSeconds:0,lookup:async url=>{lookups++;return url.endsWith('/known')?{video_id:'one',username:'demo',kind:'video'}:null;}}));
+    const local=await new Promise<Server>(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});
+    try {
+        const address=local.address();assert.ok(address&&typeof address!=='string');
+        const endpoint=`http://127.0.0.1:${address.port}/proxy-image?url=`;
+        assert.equal((await fetch(endpoint+encodeURIComponent('https://p16.tiktokcdn-eu.com/unknown'))).status,404);
+        assert.equal(calls,0);
+        assert.equal((await fetch(endpoint+encodeURIComponent('https://p16.tiktokcdn-eu.com/known'))).status,502);
+        assert.equal(calls,1);assert.equal(lookups,2);
+        const image=await fetch(endpoint+encodeURIComponent('https://p16.tiktokcdn-eu.com/known'));
+        assert.equal(image.status,200);assert.equal(image.headers.get('cache-control'),'no-store');
+    } finally {local.closeAllConnections();await new Promise<void>(resolve=>local.close(()=>resolve()));}
 });

@@ -1,9 +1,9 @@
 import cron from 'node-cron';
-import db from '../config/db';
+import db, {type DatabaseQuery} from '../config/db';
 import { syncService } from './syncRuntime';
 import type { SyncService } from './syncService';
 
-export async function syncAllChannels(service: Pick<SyncService, 'run'> = syncService, query = db.query) {
+export async function syncAllChannels(service: Pick<SyncService, 'run'> = syncService, query: DatabaseQuery = db.query) {
     const channels = await query<{ username: string }>('SELECT username FROM channels ORDER BY id');
     for (const channel of channels.rows) {
         try {
@@ -16,7 +16,7 @@ export async function syncAllChannels(service: Pick<SyncService, 'run'> = syncSe
     }
 }
 
-export function startCronJobs(service = syncService, query = db.query) {
+export function startCronJobs(service = syncService, query: DatabaseQuery = db.query) {
     const { schedulerMode, schedule } = service.config;
     if (!cron.validate(schedule)) throw new Error('Invalid SYNC_CRON_SCHEDULE');
     if (schedulerMode !== 'internal') {

@@ -1,7 +1,7 @@
-import db from '../config/db';
+import db, {type DatabaseQuery} from '../config/db';
 import { buildGrowth, HistoryRow } from './reporting';
 
-export async function getGrowth(channelId: number, days: number, query = db.query) {
+export async function getGrowth(channelId: number, days: number, query: DatabaseQuery = db.query) {
     const history = await query<HistoryRow>(`
         WITH daily_video_stats AS (
             SELECT DISTINCT ON (s.video_id, (s.fetched_at AT TIME ZONE 'Asia/Bangkok')::date)

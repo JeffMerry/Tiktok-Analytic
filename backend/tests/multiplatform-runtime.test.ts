@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
+import {resolve} from 'node:path';
 import {createFixture} from './helpers/multiplatformFixture';
 import {runCutoverRehearsal} from '../src/multiplatform/cutover';
 import {createSyncRuntime} from '../src/multiplatform/runtimeFactory';
@@ -96,6 +97,6 @@ test('staging legacy uses only verified stage and honors workspace ownership fen
 });
 
 test('deployed staging v2 rejects a provider identity different from the TikWM adapter before any request',()=>{
- const result=spawnSync(process.execPath,['--import','tsx','-e',"import('./src/services/syncRuntime.ts')"],{cwd:process.cwd(),env:{...process.env,SYNC_WRITER_MODE:'staging-v2',SYNC_SCHEDULER_MODE:'off',SYNC_PROVIDER_ID:'fixture'},encoding:'utf8',timeout:15000});
+ const result=spawnSync(process.execPath,['--import','tsx','-e',"require('./src/services/syncRuntime.ts').syncService.status('fixture').catch(error=>{console.error(error.message);process.exitCode=1})"],{cwd:resolve(__dirname,'..'),env:{...process.env,SYNC_WRITER_MODE:'staging-v2',SYNC_SCHEDULER_MODE:'off',SYNC_PROVIDER_ID:'fixture',SYNC_WORKSPACE_ID:'11111111-1111-4111-8111-111111111111',SYNC_POLICY_VERSION:'test-policy',SYNC_ACCESS_BASIS:'synthetic'},encoding:'utf8',timeout:15000});
  assert.notEqual(result.status,0);assert.match(result.stderr,/TikWM adapter requires SYNC_PROVIDER_ID=tiktok_rapidapi/);
 });

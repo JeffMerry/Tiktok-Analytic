@@ -65,7 +65,7 @@ export async function followImage(value: string, hosts: string[], fetch = downlo
     throw new Error('Too many image redirects');
 }
 
-interface KnownImage { video_id: string | null; username: string; kind: 'video' | 'avatar' }
+export interface KnownImage { video_id: string | null; username: string; kind: 'video' | 'avatar' }
 export function rasterImage(response: ProxyResponse) {
     const type = String(response.headers['content-type'] || '').toLowerCase().split(';')[0].trim();
     const bytes = response.data;
@@ -77,21 +77,24 @@ export function rasterImage(response: ProxyResponse) {
     if (type === 'image/avif') return bytes.subarray(4, 8).toString('ascii') === 'ftyp' && /avif|avis/.test(bytes.subarray(8, 32).toString('ascii'));
     return false;
 }
+export interface ImageProxyOptions { lookup?: (url: string) => Promise<KnownImage | null>; refreshAllowed?: boolean; cacheMaxAgeSeconds?: number }
 export function createImageProxyRouter(query: DatabaseQuery = (text, params) => db.query(text, params), fetch = download,
-    limiter: Pick<RateLimiter, 'consume'> = new RateLimiter(), hosts = imageHosts()) {
+    limiter: Pick<RateLimiter, 'consume'> = new RateLimiter(), hosts = imageHosts(), options: ImageProxyOptions = {}) {
+    const cacheMaxAgeSeconds = options.cacheMaxAgeSeconds ?? 86400;
+    if (!Number.isInteger(cacheMaxAgeSeconds) || cacheMaxAgeSeconds < 0 || cacheMaxAgeSeconds > 86400) throw new Error('Invalid image cache duration');
     const router = Router();
     router.get('/proxy-image', rateGuard(limiter, 'proxy-client', 120), rateGuard(limiter, 'proxy-global', 600, 60, () => 'all'), async (req, res) => {
         const requested = req.query.url;
         try { imageUrl(requested, hosts); }
         catch { res.status(400).send('Image URL is not allowed'); return; }
         try {
-            const known = await query<KnownImage>(`SELECT v.video_id,c.username,'video' AS kind FROM videos v JOIN channels c ON c.id=v.channel_id WHERE v.cover_url=$1
+            const known = options.lookup ? null : await query<KnownImage>(`SELECT v.video_id,c.username,'video' AS kind FROM videos v JOIN channels c ON c.id=v.channel_id WHERE v.cover_url=$1
                 UNION ALL SELECT NULL AS video_id,username,'avatar' AS kind FROM channels WHERE avatar_url=$1 LIMIT 1`, [requested]);
-            const record = known.rows[0];
+            const record = options.lookup ? await options.lookup(requested as string) : known?.rows[0];
             if (!record) { res.status(404).send('Image is not tracked'); return; }
             const signal = AbortSignal.timeout(12000);
             let response = await followImage(requested as string, hosts, fetch, signal);
-            if ([403, 404].includes(response.status)) {
+            if (options.refreshAllowed !== false && [403, 404].includes(response.status)) {
                 const metadataUrl = record.kind === 'video'
                     ? `https://www.tikwm.com/api/?url=${encodeURIComponent(`https://www.tiktok.com/@${record.username}/video/${record.video_id}`)}`
                     : `https://www.tikwm.com/api/user/info?unique_id=${encodeURIComponent(record.username)}`;
@@ -113,7 +116,7 @@ export function createImageProxyRouter(query: DatabaseQuery = (text, params) => 
             if (!rasterImage(response)) {
                 res.status(502).send('Image unavailable'); return;
             }
-            res.set({ 'Content-Type': contentType, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+            res.set({ 'Content-Type': contentType, 'Cache-Control': cacheMaxAgeSeconds === 0 ? 'no-store' : 'public, max-age=' + cacheMaxAgeSeconds, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" });
             res.send(response.data);
         } catch { res.status(502).send('Image unavailable'); }
     });

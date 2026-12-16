@@ -1,20 +1,27 @@
 import { Router, Request, Response } from 'express';
-import db from '../config/db';
-import { createImageProxyRouter } from '../services/imageProxy';
+import db, {type DatabaseQuery} from '../config/db';
+import {RateLimiter} from '../services/security';
+import { createImageProxyRouter, type KnownImage } from '../services/imageProxy';
 import { getGrowth } from '../services/growth';
 import { parseDays, reportingDate } from '../services/reporting';
 import { getOverview } from '../services/overview';
 
+export function createLegacyAnalyticsRouter(databaseQuery: DatabaseQuery = (text,params)=>db.query(text,params), options: {refreshAllowed?:boolean;cacheMaxAgeSeconds?:number;limiter?:Pick<RateLimiter,'consume'>;boundUsername?:string} = {}) {
 const router = Router();
+if(options.boundUsername) router.param('username', (_req,res,next,value)=>{if(value!==options.boundUsername){res.status(404).json({status:'Error',message:'ไม่พบช่องในระบบ'});return;}next();});
 
-router.use(createImageProxyRouter());
+router.use(createImageProxyRouter(databaseQuery,undefined,options.limiter??new RateLimiter(databaseQuery),undefined,{refreshAllowed:options.refreshAllowed??true,cacheMaxAgeSeconds:options.cacheMaxAgeSeconds,lookup:options.boundUsername?async url=>{
+ const result=await databaseQuery<KnownImage>(`SELECT v.video_id,c.username,'video' AS kind FROM videos v JOIN channels c ON c.id=v.channel_id WHERE v.cover_url=$1 AND c.username=$2
+ UNION ALL SELECT NULL AS video_id,username,'avatar' AS kind FROM channels WHERE avatar_url=$1 AND username=$2 LIMIT 1`,[url,options.boundUsername]);
+ return result.rows[0]??null;
+}:undefined}));
 
 router.get('/overview/:username', async (req: Request, res: Response) => {
     let days: number;
     try { days = parseDays(req.query.days); }
     catch (error) { return res.status(400).json({ status: 'Error', message: (error as Error).message }); }
     try {
-        const data = await getOverview(String(req.params.username), days);
+        const data = await getOverview(String(req.params.username), days, databaseQuery);
         if (!data) return res.status(404).json({ status: 'Error', message: 'ไม่พบช่องในระบบ' });
         res.json({ status: 'Success', data });
     } catch (error) {
@@ -41,7 +48,7 @@ router.get('/channel/:username', async (req: Request, res: Response) => {
             ORDER BY ds.record_date DESC
             LIMIT 1;
         `;
-        const channelRes = await db.query(channelQuery, [username]);
+        const channelRes = await databaseQuery(channelQuery, [username]);
         if (channelRes.rows.length === 0) {
             return res.status(404).json({ status: 'Error', message: 'ไม่พบข้อมูลช่องนี้ในระบบ' });
         }
@@ -73,7 +80,7 @@ router.get('/channel/:username', async (req: Request, res: Response) => {
             WHERE v.channel_id = $1;
         `;
 
-        const statsRes = await db.query(statsQuery, [channel.id]);
+        const statsRes = await databaseQuery(statsQuery, [channel.id]);
         const videoStats = statsRes.rows[0];
 
         // Top Performing Video
@@ -102,9 +109,9 @@ router.get('/channel/:username', async (req: Request, res: Response) => {
             ORDER BY vs.views DESC NULLS LAST
             LIMIT 1;
         `;
-        const topVideoRes = await db.query(topVideoQuery, [channel.id]);
+        const topVideoRes = await databaseQuery(topVideoQuery, [channel.id]);
 
-        const growth = await getGrowth(channel.id, days);
+        const growth = await getGrowth(channel.id, days, databaseQuery);
         const followersChange = growth.summary.followers.percent;
         const likesChange = growth.summary.likes.percent;
         const viewsChange = growth.summary.views.percent;
@@ -176,7 +183,7 @@ router.get('/videos/:username', async (req: Request, res: Response) => {
         const order = (req.query.order as string)?.toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
         const search = req.query.search ? `%${req.query.search}%` : null;
 
-        const channelRes = await db.query<{ id: number }>('SELECT id FROM channels WHERE username = $1', [username]);
+        const channelRes = await databaseQuery<{ id: number }>('SELECT id FROM channels WHERE username = $1', [username]);
         if (channelRes.rows.length === 0) {
             return res.status(404).json({ status: 'Error', message: 'ไม่พบช่องในระบบนี้' });
         }
@@ -219,7 +226,7 @@ router.get('/videos/:username', async (req: Request, res: Response) => {
         videosQuery += ` ORDER BY ${sortBy} ${order} NULLS LAST LIMIT $${queryParams.length + 1} OFFSET $${queryParams.length + 2}`;
         queryParams.push(limit, offset);
 
-        const videosRes = await db.query(videosQuery, queryParams);
+        const videosRes = await databaseQuery(videosQuery, queryParams);
 
         let countQuery = `SELECT COUNT(id) FROM videos WHERE channel_id = $1`;
         const countParams: any[] = [channelId];
@@ -227,7 +234,7 @@ router.get('/videos/:username', async (req: Request, res: Response) => {
             countParams.push(search);
             countQuery += ` AND caption ILIKE $2`;
         }
-        const countRes = await db.query(countQuery, countParams);
+        const countRes = await databaseQuery(countQuery, countParams);
         const totalVideos = parseInt(countRes.rows[0].count);
 
         res.json({
@@ -257,7 +264,7 @@ router.get('/trends/:username', async (req: Request, res: Response) => {
             WHERE c.username = $1
             ORDER BY ds.record_date ASC;
         `;
-        const result = await db.query(query, [username]);
+        const result = await databaseQuery(query, [username]);
 
         res.json({
             status: 'Success',
@@ -273,7 +280,7 @@ router.get('/best-time/:username', async (req: Request, res: Response) => {
     try {
         const { username } = req.params;
 
-        const channelRes = await db.query<{ id: number }>('SELECT id FROM channels WHERE username = $1', [username]);
+        const channelRes = await databaseQuery<{ id: number }>('SELECT id FROM channels WHERE username = $1', [username]);
         if (channelRes.rows.length === 0) {
             return res.status(404).json({ status: 'Error', message: 'ไม่พบช่องนี้ในระบบ' });
         }
@@ -305,7 +312,7 @@ router.get('/best-time/:username', async (req: Request, res: Response) => {
             GROUP BY day_index
             ORDER BY day_index ASC;
         `;
-        const dayRes = await db.query(dayQuery, [channelId]);
+        const dayRes = await databaseQuery(dayQuery, [channelId]);
 
         // 2. ดึงสถิติตามชั่วโมงในวัน (0 - 23 น.)
         const hourQuery = `
@@ -333,7 +340,7 @@ router.get('/best-time/:username', async (req: Request, res: Response) => {
             GROUP BY hour_index
             ORDER BY hour_index ASC;
         `;
-        const hourRes = await db.query(hourQuery, [channelId]);
+        const hourRes = await databaseQuery(hourQuery, [channelId]);
 
         // 3. ดึงสถิติ Heatmap Matrix (7 วัน x 24 ชั่วโมง)
         const matrixQuery = `
@@ -360,7 +367,7 @@ router.get('/best-time/:username', async (req: Request, res: Response) => {
             WHERE v.channel_id = $1
             GROUP BY day_index, hour_index;
         `;
-        const matrixRes = await db.query(matrixQuery, [channelId]);
+        const matrixRes = await databaseQuery(matrixQuery, [channelId]);
 
         // จัดเรียงวัน จันทร์ -> อาทิตย์ (1, 2, 3, 4, 5, 6, 0)
         const dayOrder = [1, 2, 3, 4, 5, 6, 0];
@@ -462,9 +469,9 @@ router.get('/growth/:username', async (req: Request, res: Response) => {
     try { days = parseDays(req.query.days); }
     catch (error) { return res.status(400).json({ status: 'Error', message: (error as Error).message }); }
     try {
-        const channel = await db.query<{ id: number }>('SELECT id FROM channels WHERE username = $1', [req.params.username]);
+        const channel = await databaseQuery<{ id: number }>('SELECT id FROM channels WHERE username = $1', [req.params.username]);
         if (!channel.rows.length) return res.status(404).json({ status: 'Error', message: 'ไม่พบช่องในระบบ' });
-        res.json({ status: 'Success', data: await getGrowth(channel.rows[0].id, days) });
+        res.json({ status: 'Success', data: await getGrowth(channel.rows[0].id, days, databaseQuery) });
     } catch (error) {
         res.status(500).json({ status: 'Error', message: (error as Error).message });
     }
@@ -484,7 +491,7 @@ router.get('/calendar/:username', async (req: Request, res:Response) => {
         }
 
         // ตรวจสอบหา channel_id จาก username
-        const channelRes = await db.query<{ id: number}>(
+        const channelRes = await databaseQuery<{ id: number}>(
             'SELECT id FROM channels WHERE username = $1',
             [username]
         );
@@ -528,11 +535,11 @@ router.get('/calendar/:username', async (req: Request, res:Response) => {
             ORDER BY v.posted_at ASC;
         `;
         
-        const videosRes = await db.query(query, [channelId, year, month]);
+        const videosRes = await databaseQuery(query, [channelId, year, month]);
         const videos = videosRes.rows;
 
         // Query สรุปจำนวนคลิปและวันที่ลงคลิปของทั้ง 12 เดือนในปีนั้น (สำหรับ Year View)
-        const yearStatsRes = await db.query(`
+        const yearStatsRes = await databaseQuery(`
             SELECT 
                 EXTRACT(MONTH FROM (posted_at AT TIME ZONE 'Asia/Bangkok'))::int AS month_num,
                 COUNT(id)::int AS video_count,
@@ -579,4 +586,6 @@ router.get('/calendar/:username', async (req: Request, res:Response) => {
     }
 });
 
-export default router;
+return router;
+}
+export default createLegacyAnalyticsRouter();
