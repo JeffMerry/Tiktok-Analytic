@@ -162,3 +162,5 @@ Validation หลังเชื่อม runtime: backend tests **92/92**, Type
 หลังตรวจหยุดและลบเฉพาะ cluster ชั่วคราวของรอบ live สำเร็จ เก็บเพียงรายงานสรุปกับ fixed budget ledger ไม่มี raw response หรือ backup ของข้อมูล live การซ้อมนี้ไม่ได้อนุมัติ retention/การเก็บประวัติ production ดู [policy review และหลักฐาน](rapidapi-live-policy-review.md) ก่อนเปิด live storage ถาวร
 
 Backend tests หลังเพิ่ม live safeguards: **101/101** และ build ผ่าน ยังไม่เพิ่ม YouTube และไม่ได้ deploy
+
+แผนขั้น production อยู่ที่ [rollout](production-rollout.md), [monitoring](production-monitoring.md) และ [rollback](production-rollback.md) โดยแยกสิ่งที่ซ้อมผ่านออกจาก production capabilities ที่ยังต้อง implement ทุกแผนยังเป็น NO-GO จน gates ผ่านและมีอนุมัติรอบ execution

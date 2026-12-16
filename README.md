@@ -157,4 +157,6 @@ The TikTok multiplatform foundation has passed a local PostgreSQL staging migrat
 
 A separate ephemeral live TikTok test passed with 3 HTTP requests and 63 verified publication observations across 2 pages. The disposable cluster was removed after rollback checks; durable production retention remains unapproved. See the [RapidAPI/TikWM policy review](docs/runbooks/rapidapi-live-policy-review.md).
 
+Production v2 is **NO-GO** until its policy, runtime/reader, migration/deployment, monitoring and replay gates pass. The [production rollout plan](docs/runbooks/production-rollout.md) links the monitoring, rollback and readiness implementation plans. These are planning documents; no production rollout has been performed.
+
 Confirm production URLs, securely install server credentials, select one scheduling mode and verify the deployment health/status after rollout. Multi-channel selection remains follow-up work. Keep the prior application revision and database backup available for recovery; restoring a backup also removes subsequent writes.
