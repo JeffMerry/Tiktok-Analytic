@@ -1,6 +1,6 @@
 # TikTok foundation: staging rehearsal
 
-ผลซ้อมวันที่ 16 ธันวาคม 2026: ย้ายสำเนา TikTok เข้า `analytics_v2` และตรวจบน PostgreSQL 18 ผ่านแล้ว Production ยังใช้ตารางและ sync เดิม ไม่มีการเพิ่ม YouTube หรือเรียก RapidAPI ในการซ้อมนี้
+ผลซ้อม migration วันที่ 16 ธันวาคม 2026: ย้ายสำเนา TikTok เข้า `analytics_v2` และตรวจบน PostgreSQL 18 ผ่านแล้ว Production ยังใช้ตารางและ sync เดิม ไม่มีการเพิ่ม YouTube รอบ migration ใช้สำเนาข้อมูล ส่วนผล live API ชั่วคราวอยู่ท้ายเอกสาร
 
 ## ผลการย้ายข้อมูลจริง
 
@@ -154,3 +154,11 @@ node backend/node_modules/tsx/dist/cli.mjs backend/src/multiplatform/cli.ts stat
 Validation หลังเชื่อม runtime: backend tests **92/92**, TypeScript build และ diff whitespace check ผ่าน ไม่มีการเปลี่ยน frontend/API response contract รายงานล่าสุดอยู่ใน `.local/staging-runs/runtime-cutover-20261216/staging-postgres/runtime-cutover-report.json`
 
 หยุด cluster `runtime-cutover-20261216` หลังยืนยันผลแล้ว ข้อมูล/backup/reports ยังอยู่ครบ เปิดอีกครั้งด้วย run ID เดิมและ `staging.ts start` ได้ โดยสถานะหลังซ้อมเป็น legacy ownership
+
+## Live TikTok functional test
+
+ตรวจเงื่อนไขสาธารณะของ RapidAPI/TikWM และซ้อม live API บนสำเนาชั่วคราวแล้ว: **3 requests / HTTP 200 ทั้งหมด**, ตรวจ **63 คลิป / 2 หน้า** รวม profile, cursor, metadata/stat values, rollback และ Overview 7/30/90 ผ่าน Scheduler off และไม่แก้ฐาน production
+
+หลังตรวจหยุดและลบเฉพาะ cluster ชั่วคราวของรอบ live สำเร็จ เก็บเพียงรายงานสรุปกับ fixed budget ledger ไม่มี raw response หรือ backup ของข้อมูล live การซ้อมนี้ไม่ได้อนุมัติ retention/การเก็บประวัติ production ดู [policy review และหลักฐาน](rapidapi-live-policy-review.md) ก่อนเปิด live storage ถาวร
+
+Backend tests หลังเพิ่ม live safeguards: **101/101** และ build ผ่าน ยังไม่เพิ่ม YouTube และไม่ได้ deploy
