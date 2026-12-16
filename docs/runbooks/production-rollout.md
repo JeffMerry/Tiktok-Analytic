@@ -7,7 +7,7 @@
 - Migration สำเนา 5,617 แถว, import ซ้ำ, crash/resume และ Overview 7/30/90 ผ่านบน local PostgreSQL
 - Runtime `staging-legacy` → drain → tail import → `staging-v2` → rollback ผ่าน รวม failure/retry
 - Live functional test: 3 requests, HTTP 200 ทั้งหมด, 63 คลิป/2 หน้า ค่าตรงกับแถวที่บันทึกและ cursor; ลบ cluster ชั่วคราวหลังตรวจ
-- ล่าสุด backend tests 172/172 และ build ผ่าน รวม offline gates และ preflight แบบ read-only บนสำเนา PostgreSQL staging
+- รอบก่อน backend tests 172/172 และ build ผ่าน รวม offline gates และ preflight แบบ read-only บนสำเนา PostgreSQL staging; รอบ release safeguards ดูหลักฐานใน [release artifacts](release-artifacts.md)
 - ดู [หลักฐาน staging](multiplatform-staging.md) และ [ขอบเขต policy review](rapidapi-live-policy-review.md) หลักฐานเหล่านี้ไม่เท่ากับสิทธิ์เก็บข้อมูล production หรือการรับรอง runtime production
 
 ## Go / No-Go gates
@@ -31,9 +31,9 @@
 2. `runtimeCutover.ts`/`replayStagedAccount` ใช้ checkpoint `stage_only`; ยังไม่มี production command ที่ได้รับอนุมัติ
 3. มี reader v2 ที่อ่าน UUID โดยตรงและ shared data runtime บน local staging แล้ว ดู [staged serving reader](staged-serving-reader.md) แต่ production/default frontend ยังใช้ public DTO เดิม ต้องทดสอบ frontend กับ exact counters และอนุมัติ production context ก่อนสลับ
 4. `imageProxy.ts` refresh cover/avatar ผ่าน `www.tikwm.com/api` และ UPDATE legacy metadata ได้จาก GET จึงต้องรวมใน inventory ของ writer/egress และ policy review ไม่ถือว่า RapidAPI request ledger ครอบคลุมเส้นทางนี้
-5. `/health` ตรวจ `SELECT NOW()` และ scheduler config เท่านั้น ไม่พิสูจน์ writer ownership, reader mode, release SHA หรือ freshness
-6. `.github/workflows/deploy-backend.yml` trigger เมื่อ push `main` และ backend/frontend paths เปลี่ยน; build ใน working directory ปัจจุบันก่อน preflight และไม่มี environment approval gate ในไฟล์นี้
-7. `productionPreflight.ts` ต้องการ checksum ของทุก migration ใน checkout; `staging.ts production-migrate` เปรียบเทียบ inventory รวม ledger ทั้งก่อนและหลัง แต่ migration เพิ่มแถวใน ledger จึงมี conflict ในตรรกะตรวจ migration ใหม่ ต้องแก้และทดสอบบนสำเนาก่อน ห้ามใช้ขั้นนี้กับ production ตามเอกสารปัจจุบัน
+5. `/health` รายงาน database connectivity, scheduler/data mode และ release SHA เมื่อมีค่าที่ถูกต้องจาก launcher แต่ยังไม่พิสูจน์ writer ownership หรือ freshness
+6. Workflow เปลี่ยนเป็น manual, exact-SHA artifact และ production environment gate แล้ว แต่ยังไม่ได้ตั้ง reviewer/settings หรือ bootstrap server จริง ดู [release artifacts](release-artifacts.md)
+7. แก้ migration verification ให้ยอมรับเฉพาะ ledger delta และตารางว่างตามรายการอนุมัติแล้ว ซ้อมบน PostgreSQL สำเนาผ่าน แต่เป็น schema-only path ที่แคบ ไม่ครอบคลุม initial v2 foundation ที่สร้าง functions; production entry point/identity permissions ยังไม่ได้ทดสอบกับฐานจริง
 8. Per-run pages/sweeps/errors ของ v2 ยังอยู่ใน cursor ที่เก็บล่าสุด 10 runs ต้องมี durable progress ก่อนรับปาก audit/replay ประวัติยาว ห้ามแทนข้อมูลที่ไม่ทราบด้วยศูนย์
 
 งานที่ต้อง implement เพื่อผ่าน gates อยู่ใน [readiness implementation plan](../superpowers/plans/2026-12-16-production-rollout-readiness.md) ทำเฉพาะ reader/runtime core บน staging ในรอบถัดจากเอกสารนี้ ส่วน production gates อื่นยังไม่ผ่าน

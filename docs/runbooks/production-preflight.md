@@ -23,7 +23,7 @@ Without `--record`, all missing gates are also reported. From `backend`, `npm ru
 
 The offline command can validate the policy record's completeness. It intentionally keeps the five operational gates blocked: JSON booleans, a successful staging drill, or an API key cannot stand in for those capabilities. The pure `evaluateReleaseGates` function accepts only literal `true` values supplied by trusted verification code and returns codes in the order above. It is not an HTTP endpoint or an approval mechanism.
 
-The existing no-argument `productionPreflight` remains a **legacy configuration/schema/checksum check**. Its successful result does not mean production v2 is ready. Production configuration now rejects staging markers and nonlegacy reader/writer modes before database queries. No existing deployment workflow was changed or triggered.
+The existing no-argument `productionPreflight` remains a **legacy configuration/schema/checksum check**. Its successful result does not mean production v2 is ready. Production configuration now rejects staging markers and nonlegacy reader/writer modes before database queries. A subsequent [release safeguards change](release-artifacts.md) replaced the workflow with manual approval and immutable legacy artifacts; no workflow was triggered.
 
 ## Operator-controlled record
 
@@ -45,7 +45,7 @@ The verifier rejects local/staging targets, unknown or mismatched bindings, expi
 
 Approval/policy deadlines are snapshotted and rechecked after connection/verification and before/after queued reads. The default clock advances normally; explicit Date/clock overrides are for deterministic tests only. Caller mutation cannot extend approval deadlines. This context is for trusted backend inspection, never arbitrary SQL from a client. It is not wired into the production application runtime.
 
-Matching two manifest records is not proof of actual artifact bytes, deployed SHA or migration execution safety. Those remain release gates in the readiness plan.
+Matching two manifest records alone is not proof of artifact bytes, deployed SHA or migration execution safety. The [release safeguards](release-artifacts.md) now verify archive/payload bytes and narrow schema-only migration deltas, with local rehearsal evidence. Server bootstrap, real CI/environment approval and production-v2 integration remain release gates.
 
 ## Validation, 16 December 2026
 
