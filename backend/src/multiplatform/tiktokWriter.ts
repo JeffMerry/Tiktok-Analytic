@@ -5,7 +5,7 @@ import { LeaseLostError, SyncBusyError, SyncError, type TikTokUserInfo, type Vid
 
 export type WriterContext = { workspaceId: string; accountId: string; runId: string; leaseToken: string };
 export type AcquireOptions = { workspaceId: string; accountId: string; provider: string; policyVersion: string; accessBasis: string; source?: string; mode?: 'sync'|'refresh'|'backfill' };
-/** query must be a pinned, exclusively used connection, never pool.query. Staging API only. */
+/** query must be a pinned, exclusively used connection, never pool.query. */
 export async function transaction<T>(query: DatabaseQuery, work: () => Promise<T>): Promise<T> {
   await query('BEGIN');
   try { const result = await work(); await query('COMMIT'); return result; }
@@ -25,6 +25,9 @@ export class TikTokWriter {
       [c.workspaceId,c.accountId,c.runId,c.leaseToken]);
     if (!r.rows[0]) throw new LeaseLostError();
     return r.rows[0];
+  }
+  async assertLease(c: WriterContext) {
+    await transaction(this.query, async () => {await this.guard(c);});
   }
   async acquire(o: AcquireOptions): Promise<WriterContext> {
     return transaction(this.query, async () => {

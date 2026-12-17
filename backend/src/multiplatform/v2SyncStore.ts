@@ -6,22 +6,23 @@ import { LeaseLostError, SyncError, type SyncMode, type SyncSource, type SyncRun
 import { TikTokWriter, type WriterContext } from './tiktokWriter';
 
 const queues = new WeakMap<DatabaseQuery, Promise<unknown>>();
-/** Serialize all work on the pinned stage connection, including status reads. */
+/** Serialize trusted work on one pinned connection, including status reads. This queue grants no target authorization. */
 export function onStage<T>(query: DatabaseQuery, work: () => Promise<T>): Promise<T> {
   const result = (queues.get(query) ?? Promise.resolve()).then(work, work);
   queues.set(query, result.catch(() => {}));
   return result;
 }
-export type V2Binding = {workspaceId:string; providerId:string; policyVersion:string; accessBasis:string};
+export type V2Binding = {workspaceId:string; accountId?:string; providerId:string; policyVersion:string; accessBasis:string};
 export class V2SyncStore {
   private writer: TikTokWriter;
   private contexts = new Map<string, WriterContext>();
   constructor(private query: DatabaseQuery, private binding: V2Binding) { this.writer = new TikTokWriter(query); }
   private context(id:string) { const c=this.contexts.get(id); if (!c) throw new LeaseLostError(); return c; }
   private async account(username:string) {
-    const a=(await this.query(`SELECT id FROM analytics_v2.platform_accounts WHERE workspace_id=$1 AND platform='tiktok' AND current_handle=$2`,[this.binding.workspaceId,username])).rows[0];
-    if (!a) throw new Error('Account is not bound to the selected workspace');
-    return a.id as string;
+    const rows=(await this.query(`SELECT id FROM analytics_v2.platform_accounts WHERE workspace_id=$1 AND platform='tiktok' AND current_handle=$2${this.binding.accountId?' AND id=$3':''}`,
+      this.binding.accountId?[this.binding.workspaceId,username,this.binding.accountId]:[this.binding.workspaceId,username])).rows;
+    if (rows.length!==1) throw new Error('Account is not bound to the selected workspace');
+    return rows[0].id as string;
   }
   private async state(username:string,accountId:string):Promise<SyncState> {
     const s=(await this.query(`SELECT * FROM analytics_v2.account_sync_state WHERE workspace_id=$1 AND account_id=$2 AND provider=$3`,[this.binding.workspaceId,accountId,this.binding.providerId])).rows[0];
@@ -38,6 +39,7 @@ export class V2SyncStore {
     });
   }
   requestStarted(_username:string,id:string) { return onStage(this.query,()=>this.writer.requestStarted(this.context(id))); }
+  assertLease(_username:string,id:string) { return onStage(this.query,()=>this.writer.assertLease(this.context(id))); }
   async saveProfile(_username:string,id:string,profile:TikTokUserInfo) {
     await onStage(this.query,()=>this.writer.saveProfile(this.context(id),profile)); return 0;
   }

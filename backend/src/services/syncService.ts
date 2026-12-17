@@ -9,7 +9,8 @@ export type RuntimeStore = Pick<SyncStore, 'requestStarted'|'saveProfile'|'saveV
 };
 export class SyncService {
     constructor(private store: RuntimeStore, private provider: TikTokProvider, readonly config: SyncConfig,
-        private wait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms))) {}
+        private wait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms)),
+        private settled?: (runId: string) => void) {}
 
     async run(value: unknown, source: SyncSource, mode: SyncMode) {
         const username = normalizeUsername(value);
@@ -30,6 +31,11 @@ export class SyncService {
     }
 
     private async execute(username: string, mode: SyncMode, acquired: NonNullable<Awaited<ReturnType<RuntimeStore['acquire']>>>) {
+        try {return await this.executeRun(username, mode, acquired);}
+        finally {this.settled?.(acquired.id);}
+    }
+
+    private async executeRun(username: string, mode: SyncMode, acquired: NonNullable<Awaited<ReturnType<RuntimeStore['acquire']>>>) {
         const { id, state } = acquired;
         let profile = null;
         let error: { code: string; message: string } | undefined;
