@@ -1,6 +1,6 @@
 # Production rollout: TikTok v2
 
-สถานะวันที่ 16 ธันวาคม 2026: **NO-GO สำหรับ production v2** reader/runtime/frontend staging และ [preflight foundation](production-preflight.md) ผ่านการทดสอบแล้ว แต่ยังไม่มี production connector/runtime หรือการอนุมัติ rollout ไม่มีการ deploy, เรียก workflow, เปลี่ยน production environment หรืออ่าน/เขียนฐาน production
+สถานะวันที่ 16 ธันวาคม 2026: **NO-GO สำหรับ production v2** reader/runtime/frontend staging และ [preflight foundation](production-preflight.md) ผ่านการทดสอบแล้ว แต่ยังไม่มี production connector/HTTP activation หรือการอนุมัติ rollout; รอบ 17 ธันวาคมเพิ่ม [writer/runtime core และ admission safeguards](production-runtime-core.md) แบบ server-only ทดสอบด้วย fake transport และ staging เท่านั้น ไม่มีการ deploy, เรียก workflow, เปลี่ยน production environment หรืออ่าน/เขียนฐาน production
 
 ## หลักฐานที่มี
 
@@ -27,7 +27,7 @@
 
 ข้อจำกัดที่ตรวจพบโดยตรง:
 
-1. `syncRuntime.ts` มีเพียง `legacy`, `staging-legacy`, `staging-v2` โหมด staging บังคับ local identity และ scheduler off **ห้ามแก้ guard หรือใช้ staging flag ชี้ production**
+1. Environment runtime มีเพียง `legacy`, `staging-legacy`, `staging-v2`; [production runtime core](production-runtime-core.md) ต้องมี explicit writer approval/connector/reservation จาก server และยังไม่เปิดผ่าน environment/HTTP โหมด staging ยังคงบังคับ local identity และ scheduler off **ห้ามใช้ staging flag ชี้ production**
 2. `runtimeCutover.ts`/`replayStagedAccount` ใช้ checkpoint `stage_only`; ยังไม่มี production command ที่ได้รับอนุมัติ
 3. มี reader v2 ที่อ่าน UUID โดยตรงและ shared data runtime บน local staging แล้ว ดู [staged serving reader](staged-serving-reader.md) แต่ production/default frontend ยังใช้ public DTO เดิม ต้องทดสอบ frontend กับ exact counters และอนุมัติ production context ก่อนสลับ
 4. `imageProxy.ts` refresh cover/avatar ผ่าน `www.tikwm.com/api` และ UPDATE legacy metadata ได้จาก GET จึงต้องรวมใน inventory ของ writer/egress และ policy review ไม่ถือว่า RapidAPI request ledger ครอบคลุมเส้นทางนี้
