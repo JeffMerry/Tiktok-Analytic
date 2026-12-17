@@ -8,11 +8,13 @@ import { normalizeUsername, readSyncConfig, type SyncConfig } from '../services/
 import type { SyncService } from '../services/syncService';
 import type { TikTokProvider } from '../services/syncTypes';
 import { TikwmProvider } from '../services/tiktokApi';
+import {applySyncAdmission,readAdmissionMode} from '../services/syncAdmission';
 
 export type DataRuntime = {
   mode: 'legacy'|'staging-legacy'|'staging-v2'; database: Database; sync: SyncService; config: SyncConfig;
   binding?: {workspaceId:string;accountId:string;username:string;requiredOperation:'verify'};
   identity?: StageIdentity;
+  metadataRefreshAllowed?: boolean;
   read<T>(work:(query:DatabaseQuery)=>Promise<T>):Promise<T>;
   close():Promise<void>;
 };
@@ -24,10 +26,12 @@ export async function createDataRuntime(options:DataRuntimeOptions={}):Promise<D
   if(mode!=='legacy'&&mode!=='staging-legacy'&&mode!=='staging-v2') throw new Error('Invalid SYNC_WRITER_MODE');
   if(env.DATA_READER_MODE!==undefined && env.DATA_READER_MODE!==mode) throw new Error('DATA_READER_MODE must match SYNC_WRITER_MODE');
   const config=readSyncConfig(env);
+  const admission=readAdmissionMode(env.SYNC_ADMISSION_MODE);
+  if(admission==='paused'&&config.schedulerMode!=='off') throw new Error('Paused admission requires scheduler off');
   if(mode==='legacy') {
     const database=options.legacyDatabase??(await import('../config/db')).default;
-    const sync=createSyncRuntime({database,provider:options.provider??new TikwmProvider(),config,wait:options.wait});
-    return {mode,database,sync,config,read:work=>database.transaction(work),close:async()=>{}};
+    const sync=applySyncAdmission(createSyncRuntime({database,provider:options.provider??new TikwmProvider(),config,wait:options.wait,workspaceId:env.SYNC_WORKSPACE_ID}),admission);
+    return {mode,database,sync,config,metadataRefreshAllowed:admission==='open'&&!env.SYNC_WORKSPACE_ID,read:work=>database.transaction(work),close:async()=>{}};
   }
   if(config.schedulerMode!=='off') throw new Error('Staging runtime requires scheduler off');
   if(!env.SYNC_WORKSPACE_ID) throw new Error('Staging runtime requires SYNC_WORKSPACE_ID');
@@ -57,7 +61,8 @@ export async function createDataRuntime(options:DataRuntimeOptions={}):Promise<D
         return original(value,...args);
       };
     }
-    return {mode,database,sync,config,binding,identity:stage.identity,
+    applySyncAdmission(sync,admission);
+    return {mode,database,sync,config,binding,identity:stage.identity,metadataRefreshAllowed:false,
       read:work=>onStage(stage.query,async()=>{
         await stage.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
         try {const result=await work(stage.query);await stage.query('COMMIT');return result;}

@@ -37,3 +37,22 @@ test('ambiguous account fails closed and closes stage',async()=>{
  const f=fixture();f.stage.query=(async()=>({rows:[]})) as DatabaseQuery;
  await assert.rejects(createDataRuntime({env,provider,openStage:async()=>f.stage}),/exactly one/);assert.equal(f.closed(),true);
 });
+
+test('maintenance admission blocks all entry points before business queries and disables metadata refresh',async()=>{
+ let queries=0,calls=0;
+ const database:Database={query:async()=>{queries++;throw Error('unexpected business query');},transaction:async work=>work(database.query)};
+ const runtime=await createDataRuntime({env:{SYNC_SCHEDULER_MODE:'off',SYNC_ADMISSION_MODE:'paused'},legacyDatabase:database,provider:{profile:async()=>{calls++;throw Error('unexpected provider');},posts:async()=>{calls++;throw Error('unexpected provider');}}});
+ for(const source of ['manual','backfill','cron','scheduler'] as const){
+  await assert.rejects(runtime.sync.run('demo',source,'latest'),/maintenance/);
+  await assert.rejects(runtime.sync.start('demo',source,'backfill'),/maintenance/);
+ }
+ assert.equal(runtime.metadataRefreshAllowed,false);assert.equal(queries,0);assert.equal(calls,0);
+ for(const env of [{SYNC_ADMISSION_MODE:'unknown'},{SYNC_ADMISSION_MODE:'paused',SYNC_SCHEDULER_MODE:'internal'}])await assert.rejects(createDataRuntime({env,legacyDatabase:database,provider}));
+});
+
+test('an explicitly fenced legacy workspace disables the independent metadata writer',async()=>{
+ const database:Database={query:async()=>({rows:[]}),transaction:async work=>work(database.query)};
+ const runtime=await createDataRuntime({env:{SYNC_SCHEDULER_MODE:'off',SYNC_WORKSPACE_ID:'11111111-1111-4111-8111-111111111111'},legacyDatabase:database,provider});
+ assert.equal(runtime.metadataRefreshAllowed,false);
+ await assert.rejects(runtime.sync.run('demo','manual','latest'),/legacy/);
+});

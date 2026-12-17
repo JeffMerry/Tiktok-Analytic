@@ -17,6 +17,8 @@ test('staged legacy rejects new work while paused, drains existing work and is f
   const run=await store.acquire('fixture','manual','latest'); assert.ok(run);
   await f.query(`UPDATE analytics_v2.writer_ownership SET writer='paused' WHERE account_id=$1`,[a.id]);
   await assert.rejects(store.acquire('fixture','manual','latest'));
+  await assert.rejects(store.requestStarted('fixture',run.id));
+  await f.query(`UPDATE analytics_v2.writer_ownership SET checkpoint='{"phase":"draining_legacy"}' WHERE account_id=$1`,[a.id]);
   await store.requestStarted('fixture',run.id);
   await store.finish('fixture',run.id);
   await f.query(`UPDATE analytics_v2.writer_ownership SET writer='v2' WHERE account_id=$1`,[a.id]);

@@ -1,5 +1,6 @@
 import { readSecurityConfig } from './security';
 import { readSyncConfig } from './syncConfig';
+import {readAdmissionMode} from './syncAdmission';
 
 export function productionUrl(value: string | undefined, label: string) {
     if (!value) throw new Error(`Missing ${label}`);
@@ -20,6 +21,7 @@ export function validateProductionConfig(env: NodeJS.ProcessEnv = process.env) {
         if (!env[key]) throw new Error(`Missing ${key}`);
     }
     const config = readSecurityConfig(env), sync = readSyncConfig(env);
+    if(readAdmissionMode(env.SYNC_ADMISSION_MODE)==='paused'&&sync.schedulerMode!=='off') throw new Error('Invalid maintenance configuration: paused admission requires scheduler off');
     const validToken = (token: string) => token.length >= 32 && token.length <= 256 && !/\s/.test(token) && !/replace|your[_-]|change[_-]me|placeholder/i.test(token);
     if (!validToken(config.syncToken)) throw new Error('SYNC_API_TOKEN must be a private random token of at least 32 characters');
     if (sync.schedulerMode === 'external' && (!validToken(config.cronToken) || config.cronToken === config.syncToken)) throw new Error('External scheduling requires a distinct CRON_API_TOKEN');

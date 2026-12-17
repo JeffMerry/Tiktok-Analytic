@@ -32,7 +32,7 @@ export function createApplication(runtime: DataRuntime, security: SecurityConfig
     } else {
         application.use('/api/analytics', rateGuard(limiter, 'analytics-read', 180));
         application.use('/api/analytics', createLegacyAnalyticsRouter(query, {
-            limiter, refreshAllowed: runtime.mode === 'legacy', boundUsername: runtime.binding?.username,
+            limiter, refreshAllowed: runtime.mode === 'legacy' && runtime.metadataRefreshAllowed !== false, boundUsername: runtime.binding?.username,
             cacheMaxAgeSeconds: runtime.mode === 'legacy' ? 86400 : 0,
         }));
     }
