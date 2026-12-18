@@ -44,10 +44,11 @@ export default function AnalyticsPage() {
       if (!result.data) throw new Error("Invalid analytics response");
       if (signal?.aborted) return;
       assertV2(result);
-      if (IS_STAGING_V2) {
+      if (IS_STAGING_V2 && Array.isArray(result.data.slots)) {
         if (!Array.isArray(result.data.slots)) throw new Error("Invalid v2 slots");
         setSlots(result.data.slots);
-      } else setData(result.data);
+        setData(null);
+      } else {setData(result.data);setSlots(null);}
       setError(null);
     } catch {
       if (!signal?.aborted) setError("โหลดสถิติช่วงเวลาโพสต์ไม่สำเร็จ กรุณาลองใหม่");

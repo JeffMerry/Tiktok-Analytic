@@ -1,4 +1,5 @@
 "use client";
+import {formatMetric} from '@/lib/metrics';
 
 export interface ChannelSyncStatus {
   running: boolean;
@@ -9,9 +10,10 @@ export interface ChannelSyncStatus {
     status: "running" | "succeeded" | "partial" | "failed";
     started_at: string;
     finished_at: string | null;
-    videos_processed: number;
-    pages_processed: number;
+    videos_processed: number | null;
+    pages_processed: number | null;
     api_requests: number;
+    quota_units?:number|null;
     error_message: string | null;
   } | null;
   scheduler: { mode: "internal" | "external" | "off"; schedule: string; timeZone: string };
@@ -36,7 +38,7 @@ export function SyncStatusCard({ status }: { status: ChannelSyncStatus | null })
       </div>
       {run?.error_message && <p className="mt-2 text-warning">{run.error_message}</p>}
       <details className="mt-2"><summary className="min-h-11 w-fit py-3 text-muted-foreground hover:text-primary">รายละเอียดการอัปเดต</summary>
-      {run && <p className="mt-2 leading-relaxed">เริ่ม {dateTime(run.started_at)}{run.finished_at ? ` · จบ ${dateTime(run.finished_at)}` : ""} · บันทึก {run.videos_processed.toLocaleString()} คลิป · {run.pages_processed} หน้า · {run.api_requests} คำขอ</p>}
+      {run && <p className="mt-2 leading-relaxed">เริ่ม {dateTime(run.started_at)}{run.finished_at ? ` · จบ ${dateTime(run.finished_at)}` : ""} · บันทึก {formatMetric(run.videos_processed)} คลิป · {formatMetric(run.pages_processed)} หน้า · {formatMetric(run.api_requests)} คำขอ{run.quota_units!==undefined?` · โควตาที่จอง ${formatMetric(run.quota_units)} คำขอ`:''}</p>}
       {status && <p className="mt-2">
         {status.scheduler.mode === "internal" ? "อัปเดตอัตโนมัติในระบบตามเวลาที่ตั้งไว้ (เวลาไทย)" : status.scheduler.mode === "external" ? "ใช้บริการตั้งเวลาภายนอก (ยังไม่ยืนยันการตั้งเวลา)" : "ปิดการอัปเดตอัตโนมัติ"}
         {" · "}สแกนถึงคลิปเก่าสุดล่าสุด: {dateTime(status.lastFullScanAt)}

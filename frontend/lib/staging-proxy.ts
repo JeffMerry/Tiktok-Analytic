@@ -34,7 +34,8 @@ async function boundedBody(response: Response, maximum: number) {
 export async function handleStagingRequest(request: Request, path: string[], options: Options = {}): Promise<Response> {
   try {
     const env = options.env ?? process.env;
-    if (env.NEXT_PUBLIC_DATA_MODE !== "staging-v2" || env.STAGING_FRONTEND_ENABLED !== "true") return unavailable();
+    const serving = env.NEXT_PUBLIC_DATA_MODE === "staging-serving";
+    if ((!serving && env.NEXT_PUBLIC_DATA_MODE !== "staging-v2") || env.STAGING_FRONTEND_ENABLED !== "true" || serving && env.STAGING_SERVING_ENABLED !== "true") return unavailable();
     const token = env.STAGING_API_TOKEN;
     if (!token || token.length < 32 || /\s/.test(token)) return unavailable();
     const incoming = new URL(request.url);
@@ -55,6 +56,8 @@ export async function handleStagingRequest(request: Request, path: string[], opt
     } else if (path.length === 2 && path[0] === "sync" && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/.test(path[1])) {
       endpoint = "sync"; targetPath = `/api/sync/${encodeURIComponent(path[1])}`;
     } else return unavailable(404);
+    if(serving && endpoint!=="sync")targetPath=targetPath.replace('/api/v2/analytics','/api/serving/analytics');
+    if(serving && endpoint==="sync")targetPath=targetPath.replace('/api/sync/','/api/serving/sync/');
     const target = new URL(targetPath, base);
     for (const [key, value] of incoming.searchParams) {
       if (!queryKeys[endpoint].includes(key) || incoming.searchParams.getAll(key).length !== 1 || value.length > 4096) return unavailable(400);
@@ -67,6 +70,7 @@ export async function handleStagingRequest(request: Request, path: string[], opt
     if (!health.ok || health.redirected) return unavailable();
     const healthData = JSON.parse(new TextDecoder().decode(await boundedBody(health, 16_384)));
     if (healthData.status !== "OK" || healthData.dataMode !== "staging-v2" || healthData.schedulerMode !== "off") return unavailable();
+    if(serving && healthData.servingEnabled!==true)return unavailable();
     const response = await transport(target, { ...init, signal: AbortSignal.timeout(15_000) });
     if (!response.ok || response.redirected) return unavailable();
     const contentType = response.headers.get("content-type")?.split(";")[0].toLowerCase();
@@ -78,7 +82,12 @@ export async function handleStagingRequest(request: Request, path: string[], opt
     }
     if (contentType !== "application/json") return unavailable();
     const body = JSON.parse(new TextDecoder().decode(await boundedBody(response, 5 * 1024 * 1024)));
-    if (endpoint !== "sync" && body.apiVersion !== 2) return unavailable();
+    if (endpoint !== "sync") {
+      if(serving){
+        const state=body.serving;
+        if(!state || !['legacy','v2'].includes(state.mode) || body.apiVersion!==(state.mode==='v2'?2:1) || typeof state.epoch!=='string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(state.epoch) || state.mode==='legacy'&&state.readOnly!==true)return unavailable();
+      }else if(body.apiVersion!==2)return unavailable();
+    }
     return Response.json(body, { headers });
   } catch { return unavailable(); }
 }

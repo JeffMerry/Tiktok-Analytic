@@ -1,6 +1,6 @@
 import axios from 'axios';
 import type { OverviewReport } from '../../components/overview-dashboard';
-import { API_BASE_URL, IS_STAGING_V2 } from '../../lib/config';
+import { API_BASE_URL, IS_STAGING_V2, IS_STAGING_SERVING } from '../../lib/config';
 import { type Metric, metricRatio, sumMetrics } from '../../lib/metrics';
 
 export interface ChannelProfile {
@@ -123,7 +123,7 @@ export const getCalendarData = async (
     params: { year, month }, signal
   });
   assertV2(res.data);
-  if (!IS_STAGING_V2) return res.data;
+  if (!IS_STAGING_V2 || res.data.apiVersion !== 2) return res.data;
   const data = res.data.data;
   if (!data || !Array.isArray(data.videos)) throw new Error('Invalid calendar response');
   return { ...res.data, data: { ...data, videos: data.videos.map((raw: V2Video) => {
@@ -139,7 +139,12 @@ export interface V2Video {
   duration: number | string | null; posted_at: string | null; posted_date: string | null;
   latest: { views: Metric; likes: Metric; comments: Metric; shares: Metric } | null;
 }
-export function assertV2(value: { apiVersion?: unknown }) {
+export function assertV2(value: { apiVersion?: unknown; serving?: unknown }) {
+  if(IS_STAGING_SERVING){
+    const state=value.serving as {mode?:unknown;epoch?:unknown;readOnly?:unknown}|undefined;
+    if(!state||!['legacy','v2'].includes(state.mode as string)||value.apiVersion!==(state.mode==='v2'?2:1)||typeof state.epoch!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(state.epoch)||state.mode==='legacy'&&state.readOnly!==true)throw new Error('Verified serving response required');
+    return;
+  }
   if (IS_STAGING_V2 && value.apiVersion !== 2) throw new Error('API v2 response required');
 }
 export function adaptV2Video(video: V2Video): VideoItem {
@@ -151,9 +156,10 @@ export function adaptV2Video(video: V2Video): VideoItem {
     comments_count: m?.comments ?? null, shares_count: m?.shares ?? null,
     engagement_rate: m?.views == null ? null : metricRatio(sumMetrics([m?.likes ?? null, m?.comments ?? null, m?.shares ?? null]), m?.views ?? null) };
 }
-export function videoPageData(result: { apiVersion?: unknown; data: unknown; pagination?: unknown }) {
+export function videoPageData(result: { apiVersion?: unknown; serving?: unknown; data: unknown; pagination?: unknown }) {
   assertV2(result);
-  const page = (IS_STAGING_V2 ? result.data : result) as { data: VideoItem[] | V2Video[]; pagination?: { total: Metric; page: number; totalPages: Metric } };
+  const v2=IS_STAGING_V2&&result.apiVersion===2;
+  const page = (v2 ? result.data : result) as { data: VideoItem[] | V2Video[]; pagination?: { total: Metric; page: number; totalPages: Metric } };
   if (!page || !Array.isArray(page.data)) throw new Error('Invalid video response');
-  return { ...page, data: IS_STAGING_V2 ? (page.data as V2Video[]).map(adaptV2Video) : page.data as VideoItem[] };
+  return { ...page, data: v2 ? (page.data as V2Video[]).map(adaptV2Video) : page.data as VideoItem[] };
 }
