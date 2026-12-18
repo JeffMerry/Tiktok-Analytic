@@ -35,6 +35,8 @@ test('an empty successful feed does not claim publication persistence was verifi
  const f=await createFixture();const directory=fs.mkdtempSync(path.join(os.tmpdir(),'live-empty-test-'));
  try {
   await f.query(`UPDATE channels SET username='jjayallday'`);await importLegacyTikTok(f.query,{...f,dryRun:false});
+  // The fixture uses explicit IDs; align its serial heads before the rollback protocol.
+  for(const table of ['channels','videos','channel_daily_stats','video_stats']) await f.query(`SELECT setval(pg_get_serial_sequence('public.${table}','id'),GREATEST(COALESCE((SELECT max(id) FROM public.${table}),0),1),EXISTS(SELECT 1 FROM public.${table}))`);
   const client={get:async(url:string)=>({status:200,headers:{},data:{code:0,data:url==='/user/info'?{user:{uniqueId:'jjayallday'},stats:{followerCount:1,heartCount:2,videoCount:0}}:{videos:[],hasMore:0,cursor:'0'}}})} as any;
   const budget=createBudgetedClient({stateFile:path.join(directory,'budget.json'),limit:3,host:'tiktok-scraper7.p.rapidapi.com',username:'jjayallday',apiKey:'FAKE',client,wait:async()=>{}});
   const stage={query:f.query,identity:{database:'tiktok_stage_fixture',port:55437,backupSha256:f.backupSha256},close:async()=>{}} as VerifiedStage;

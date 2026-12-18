@@ -2,8 +2,24 @@ import type {DatabaseQuery} from '../config/db';
 import {transaction} from './tiktokWriter';
 import {reconcileLegacyTail} from './reconcileLegacyTail';
 import {assertFixtureParity,assertRuntimeOverviewParity,replayStagedAccount} from './cutover';
+import {publishStagedServing} from '../ops/stagedServingState';
+import {assessLegacyReplay} from '../ops/legacyReplayCompatibility';
 
 export type StagedCutoverOptions={workspaceId:string;accountId:string;sourceInstance:string;importPolicyVersion:string;providerId:string};
+/** Explicit local operator step; does not open admission or create a production mode. */
+export async function initializeStagedServing(q:DatabaseQuery,o:StagedCutoverOptions){
+ return transaction(q,async()=>{
+  const a=await scope(q,o);
+  await q(`INSERT INTO analytics_v2.writer_ownership(workspace_id,account_id,writer) VALUES($1,$2,'legacy') ON CONFLICT DO NOTHING`,[o.workspaceId,o.accountId]);
+  const row=(await q('SELECT writer FROM analytics_v2.writer_ownership WHERE workspace_id=$1 AND account_id=$2 FOR UPDATE',[o.workspaceId,o.accountId])).rows[0];
+  if(row.writer!=='legacy')throw Error('SERVING_INITIALIZATION_NOT_LEGACY');
+  if((await q('SELECT username FROM public.channel_sync_state WHERE username=$1 AND active_run_id IS NOT NULL AND lease_expires_at>clock_timestamp() FOR UPDATE',[a.current_handle])).rows.length)throw Error('SERVING_WORKER_NOT_DRAINED');
+  await assertFixtureParity(q,o.workspaceId,o.accountId,o.sourceInstance);
+  await assertRuntimeOverviewParity(q,o.accountId,a.current_handle);
+  if(!(await assessLegacyReplay(q,{...o,requiredOperation:'verify'})).ready)throw Error('SERVING_INITIALIZATION_BLOCKED');
+  return publishStagedServing(q,o,'legacy');
+ });
+}
 async function scope(q:DatabaseQuery,o:StagedCutoverOptions) {
  const row=(await q(`SELECT a.current_handle,m.legacy_id FROM analytics_v2.platform_accounts a
    JOIN analytics_v2.legacy_mappings m ON m.workspace_id=a.workspace_id AND m.target_id=a.id AND m.entity='channels'
@@ -46,6 +62,7 @@ export async function completeStagedCutover(q:DatabaseQuery,o:StagedCutoverOptio
    await q(`INSERT INTO analytics_v2.account_sync_state(workspace_id,account_id,provider,cursor,last_success_at)
      VALUES($1,$2,$3,$4,$5) ON CONFLICT(workspace_id,account_id,provider) DO UPDATE SET cursor=EXCLUDED.cursor,last_success_at=EXCLUDED.last_success_at`,[o.workspaceId,o.accountId,o.providerId,JSON.stringify({older_cursor:legacy?.older_cursor??null,older_due_at:legacy?.older_due_at??new Date(0).toISOString(),last_sweep_completed_at:legacy?.last_sweep_completed_at??null,last_daily_sync_date:legacy?.last_daily_sync_date??null}),legacy?.last_successful_at??null]);
    await q(`UPDATE analytics_v2.writer_ownership SET writer='v2',provider=$3,lease_token=NULL,lease_expires_at=NULL,checkpoint=checkpoint||$4::jsonb WHERE workspace_id=$1 AND account_id=$2`,[o.workspaceId,o.accountId,o.providerId,JSON.stringify({phase:'v2',tail})]);
+   if(owned.checkpoint.serving)await publishStagedServing(q,o,'v2');
   });
   return {status:'v2' as const,alreadyComplete:false,highWater,tail};
  } finally {await q('SELECT pg_advisory_unlock(hashtextextended($1,0))',['runtime-cutover:'+o.accountId]);}

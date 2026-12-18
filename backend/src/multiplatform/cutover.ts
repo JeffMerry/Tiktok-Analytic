@@ -4,6 +4,9 @@ import { TikTokWriter, transaction } from './tiktokWriter';
 import {archiveObservationMapping} from './reconcileLegacyTail';
 import {getOverview} from '../services/overviewModel';
 import {readV2TikTokOverview} from './readTikTokOverview';
+import {assessLegacyReplay} from '../ops/legacyReplayCompatibility';
+import {guardLegacySequences} from '../ops/legacySequences';
+import {publishStagedServing} from '../ops/stagedServingState';
 
 // These APIs coordinate isolated fixtures only. Production legacy acceptance is not wired.
 export async function freezeAndCheckpoint(q:DatabaseQuery,w:string,a:string,username:string) {
@@ -36,6 +39,9 @@ async function replayAccount(q:DatabaseQuery,w:string,a:string,source:string,fix
   if(unknown) throw new Error('LEGACY_REPLAY_PROGRESS_UNKNOWN');
   if(fixtureOnly ? !account.current_handle?.startsWith('cutover_fixture_') : o.writer!=='paused' || o.checkpoint?.stage_only!==true || o.checkpoint?.source_instance!==source) throw new Error('Staged rollback scope mismatch');
   if(o.lease_expires_at && new Date(o.lease_expires_at)>new Date()) throw new Error('V2 lease still active');
+  const compatible=await assessLegacyReplay(q,{workspaceId:w,accountId:a,sourceInstance:source,providerId:o.provider??undefined});
+  if(!compatible.ready)throw new Error('LEGACY_REPLAY_BLOCKED:'+compatible.blockedBy.join(','));
+  await guardLegacySequences(q);
   await q(`UPDATE analytics_v2.writer_ownership SET writer='paused' WHERE workspace_id=$1 AND account_id=$2`,[w,a]);
   const mapped=async(e:string,id:string)=>(await q(`SELECT legacy_id FROM analytics_v2.legacy_mappings WHERE workspace_id=$1 AND source_instance=$2 AND entity=$3 AND target_id=$4`,[w,source,e,id])).rows[0]?.legacy_id;
   const remember=async(e:string,id:unknown,target:string)=>q(`INSERT INTO analytics_v2.legacy_mappings(workspace_id,source_instance,entity,legacy_id,target_id,source_fingerprint)
@@ -52,7 +58,7 @@ async function replayAccount(q:DatabaseQuery,w:string,a:string,source:string,fix
    await remember('videos',s.id,p.id);
   }
   // Legacy stores one profile per day. Keep all v2 history, replay only each day's latest profile.
-  for(const s of (await q(`SELECT DISTINCT ON(record_date) * FROM analytics_v2.account_observations WHERE workspace_id=$1 AND account_id=$2 ORDER BY record_date,observed_at DESC,id DESC`,[w,a])).rows) {
+  for(const s of (await q(`SELECT DISTINCT ON(record_date) * FROM analytics_v2.account_observations WHERE workspace_id=$1 AND account_id=$2 ORDER BY record_date,observed_at DESC,fetched_at DESC,id DESC`,[w,a])).rows) {
    if(await mapped('channel_daily_stats',s.id)) continue;
    const old=(await q(`SELECT m.* FROM analytics_v2.legacy_mappings m JOIN public.channel_daily_stats d ON d.id::text=m.legacy_id WHERE m.workspace_id=$1 AND m.source_instance=$2 AND m.entity='channel_daily_stats' AND d.channel_id=$3 AND d.record_date=$4`,[w,source,channel,s.record_date])).rows[0];
    if(old) await archiveObservationMapping(q,{workspaceId:w,sourceInstance:source,entity:'channel_daily_stats',legacyId:old.legacy_id,targetId:old.target_id,sourceFingerprint:old.source_fingerprint});
@@ -66,7 +72,6 @@ async function replayAccount(q:DatabaseQuery,w:string,a:string,source:string,fix
    const r=(await q(`INSERT INTO public.video_stats(video_id,views,likes,comments,shares,favorites,fetched_at) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,[await mapped('videos',s.publication_id),s.views_count,s.likes_count,s.comments_count,s.shares_count,s.saves_count,s.fetched_at])).rows[0];
    await remember('video_stats',r.id,s.id);
   }
-  for(const t of ['channels','videos','channel_daily_stats','video_stats']) await q(`SELECT setval(pg_get_serial_sequence('public.${t}','id'),GREATEST(COALESCE((SELECT max(id) FROM public.${t}),0),1),EXISTS(SELECT 1 FROM public.${t}))`);
   const syncState=(await q(`SELECT cursor->>'older_cursor' AS cursor,last_success_at,cursor->>'older_due_at' AS older_due_at,
     cursor->>'last_sweep_completed_at' AS last_sweep_completed_at,cursor->>'last_daily_sync_date' AS last_daily_sync_date
     FROM analytics_v2.account_sync_state WHERE workspace_id=$1 AND account_id=$2 AND provider=$3`,[w,a,o.provider])).rows[0];
@@ -90,6 +95,7 @@ async function replayAccount(q:DatabaseQuery,w:string,a:string,source:string,fix
   await assertFixtureParity(q,w,a,source);
   if(!fixtureOnly) await assertRuntimeOverviewParity(q,a,account.current_handle);
   await q(`UPDATE analytics_v2.writer_ownership SET writer='legacy',lease_token=NULL,lease_expires_at=NULL WHERE workspace_id=$1 AND account_id=$2`,[w,a]);
+  if(!fixtureOnly&&o.checkpoint?.serving)await publishStagedServing(q,{workspaceId:w,accountId:a,sourceInstance:source},'legacy');
  });
 }
 export async function assertRuntimeOverviewParity(q:DatabaseQuery,accountId:string,username:string,now=new Date()) {
@@ -105,7 +111,7 @@ export async function assertFixtureParity(q:DatabaseQuery,w:string,a:string,sour
  ['video_stats','publication_observations','s.views::bigint IS DISTINCT FROM t.views_count OR s.likes::bigint IS DISTINCT FROM t.likes_count OR s.comments::bigint IS DISTINCT FROM t.comments_count OR s.shares::bigint IS DISTINCT FROM t.shares_count OR s.favorites::bigint IS DISTINCT FROM t.saves_count OR s.fetched_at IS DISTINCT FROM t.fetched_at']]) {
   if((await q(`SELECT count(*)::int AS n FROM analytics_v2.legacy_mappings m LEFT JOIN public.${entity} s ON s.id::text=m.legacy_id LEFT JOIN analytics_v2.${target} t ON t.id=m.target_id WHERE m.workspace_id=$1 AND m.source_instance=$2 AND m.entity=$3 AND (s.id IS NULL OR t.id IS NULL OR ${checks})`,[w,source,entity])).rows[0].n) throw new Error('Replay parity mismatch: '+entity);
   if((await q(`SELECT count(*)::int AS n FROM analytics_v2.${target} t WHERE t.workspace_id=$1 AND t.${entity==='channels'?'id':'account_id'}=$2
-    ${entity==='channel_daily_stats' ? `AND t.id IN(SELECT DISTINCT ON(record_date) id FROM analytics_v2.account_observations WHERE workspace_id=$1 AND account_id=$2 ORDER BY record_date,observed_at DESC,id DESC)` : ''}
+    ${entity==='channel_daily_stats' ? `AND t.id IN(SELECT DISTINCT ON(record_date) id FROM analytics_v2.account_observations WHERE workspace_id=$1 AND account_id=$2 ORDER BY record_date,observed_at DESC,fetched_at DESC,id DESC)` : ''}
     ${entity==='video_stats' ? `AND NOT EXISTS(SELECT 1 FROM analytics_v2.legacy_observation_revisions h WHERE h.workspace_id=t.workspace_id AND h.source_instance=$3 AND h.publication_observation_id=t.id)` : ''}
     AND NOT EXISTS(SELECT 1 FROM analytics_v2.legacy_mappings m WHERE m.source_instance=$3 AND m.entity=$4 AND m.target_id=t.id)`,[w,a,source,entity])).rows[0].n) throw new Error('Replay rows missing: '+entity);
  }
