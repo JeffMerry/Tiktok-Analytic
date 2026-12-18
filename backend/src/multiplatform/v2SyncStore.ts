@@ -58,19 +58,20 @@ export class V2SyncStore {
   async pageSaved(_u:string,_id:string):Promise<void> { throw new Error('V2 requires an atomic page'); }
   cursorSaved(_username:string,id:string,cursor:string|null,complete:boolean,cooldownHours:number) { return onStage(this.query,()=>this.writer.checkpoint(this.context(id),{cursor,complete,cooldownHours})); }
   private async history(username:string,accountId:string):Promise<SyncRun[]> {
-    const rows=(await this.query(`SELECT r.*, (SELECT count(*)::int FROM analytics_v2.account_observations a WHERE a.ingestion_run_id=r.id) AS profiles,
-      (SELECT count(*)::int FROM analytics_v2.publication_observations p WHERE p.ingestion_run_id=r.id) AS videos,
-      s.cursor FROM analytics_v2.ingestion_runs r LEFT JOIN analytics_v2.account_sync_state s ON s.workspace_id=r.workspace_id AND s.account_id=r.account_id AND s.provider=r.provider
+        const rows=(await this.query(`SELECT r.* FROM analytics_v2.ingestion_runs r
       WHERE r.workspace_id=$1 AND r.account_id=$2 AND r.provider=$3 AND r.mode<>'legacy_import' ORDER BY r.started_at DESC,r.id DESC LIMIT 10`,[this.binding.workspaceId,accountId,this.binding.providerId])).rows;
-    return rows.map(r=>({id:r.id,username,source:r.source,mode:r.mode==='refresh'?'latest':r.mode==='backfill'?'backfill':'rotating',status:r.status==='success'?'succeeded':r.status==='cancelled'?'failed':r.status,
-      report_date:reportingDate(new Date(r.started_at)),started_at:r.started_at,finished_at:r.finished_at,profile_saved:r.profiles>0,videos_processed:r.videos,pages_processed:r.cursor?.run_pages?.[r.id]??0,api_requests:Number(r.request_count),sweep_completed:!!r.cursor?.run_sweeps?.[r.id],error_code:r.error_code,error_message:r.cursor?.run_errors?.[r.id]??(r.error_code? 'งานอัปเดตไม่สำเร็จ':null)}));
+    for(const row of rows)if(row.audit_expires_at&&new Date(row.audit_expires_at).getTime()<=Date.now()){
+      row.profile_saved=null;row.videos_processed=null;row.pages_processed=null;row.sweep_completed=null;row.error_message_safe=null;row.error_code='EVIDENCE_EXPIRED';
+    }
+return rows.map(r=>({id:r.id,username,source:r.source,mode:r.mode==='refresh'?'latest':r.mode==='backfill'?'backfill':'rotating',status:r.status==='success'?'succeeded':r.status==='cancelled'?'failed':r.status,
+      report_date:reportingDate(new Date(r.started_at)),started_at:r.started_at,finished_at:r.finished_at,profile_saved:r.profile_saved,videos_processed:r.videos_processed===null?null:Number(r.videos_processed),pages_processed:r.pages_processed,api_requests:Number(r.request_count),quota_units:r.quota_units===null?null:Number(r.quota_units),sweep_completed:r.sweep_completed,error_code:r.error_code,error_message:r.error_message_safe}));
   }
   async finish(username:string,id:string,error?:{code:string;message:string}) {
     return onStage(this.query,async()=>{
       const c=this.context(id), before=(await this.history(username,c.accountId)).find(r=>r.id===id)!;
       await this.writer.finish(c,error?(before.profile_saved||before.videos_processed?'partial':'failed'):'success',error?.code??null,error?.message??null);
       const result=(await this.history(username,c.accountId)).find(r=>r.id===id)!;
-      this.contexts.delete(id);return {...result,error_message:error?.message??null};
+      this.contexts.delete(id);return result;
     });
   }
   async status(username:string) {

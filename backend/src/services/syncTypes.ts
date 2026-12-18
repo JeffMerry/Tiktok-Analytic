@@ -37,11 +37,12 @@ export interface SyncRun {
     report_date: string;
     started_at: Date | string;
     finished_at: Date | string | null;
-    profile_saved: boolean;
-    videos_processed: number;
-    pages_processed: number;
+    profile_saved: boolean | null;
+    videos_processed: number | null;
+    pages_processed: number | null;
     api_requests: number;
-    sweep_completed: boolean;
+    quota_units?: number | null;
+    sweep_completed: boolean | null;
     error_code: string | null;
     error_message: string | null;
 }

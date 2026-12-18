@@ -32,6 +32,8 @@ async function replayAccount(q:DatabaseQuery,w:string,a:string,source:string,fix
   const o=(await q(`SELECT * FROM analytics_v2.writer_ownership WHERE workspace_id=$1 AND account_id=$2 FOR UPDATE`,[w,a])).rows[0];
   const account=(await q(`SELECT * FROM analytics_v2.platform_accounts WHERE workspace_id=$1 AND id=$2 AND platform='tiktok'`,[w,a])).rows[0];
   if(!o || !account) throw new Error('Fixture ownership required');
+  const unknown=(await q(`SELECT id FROM analytics_v2.ingestion_runs WHERE workspace_id=$1 AND account_id=$2 AND mode<>'legacy_import' AND status<>'running' AND (pages_processed IS NULL OR sweep_completed IS NULL OR profile_saved IS NULL OR videos_processed IS NULL) LIMIT 1`,[w,a])).rows.length;
+  if(unknown) throw new Error('LEGACY_REPLAY_PROGRESS_UNKNOWN');
   if(fixtureOnly ? !account.current_handle?.startsWith('cutover_fixture_') : o.writer!=='paused' || o.checkpoint?.stage_only!==true || o.checkpoint?.source_instance!==source) throw new Error('Staged rollback scope mismatch');
   if(o.lease_expires_at && new Date(o.lease_expires_at)>new Date()) throw new Error('V2 lease still active');
   await q(`UPDATE analytics_v2.writer_ownership SET writer='paused' WHERE workspace_id=$1 AND account_id=$2`,[w,a]);
@@ -79,10 +81,8 @@ async function replayAccount(q:DatabaseQuery,w:string,a:string,source:string,fix
     SELECT r.id,$3,r.source,CASE r.mode WHEN 'refresh' THEN 'latest' WHEN 'backfill' THEN 'backfill' ELSE 'rotating' END,
       CASE r.status WHEN 'success' THEN 'succeeded' WHEN 'cancelled' THEN 'failed' ELSE r.status END,
       (r.started_at AT TIME ZONE 'Asia/Bangkok')::date,r.started_at,r.finished_at,
-      EXISTS(SELECT 1 FROM analytics_v2.account_observations a WHERE a.ingestion_run_id=r.id),
-      (SELECT count(*)::int FROM analytics_v2.publication_observations p WHERE p.ingestion_run_id=r.id),
-      COALESCE((s.cursor->'run_pages'->>r.id::text)::integer,0),r.request_count::integer,
-      COALESCE((s.cursor->'run_sweeps'->>r.id::text)::boolean,false),r.error_code,CASE WHEN r.error_code IS NULL THEN NULL ELSE 'V2 runtime replay' END
+      r.profile_saved,r.videos_processed::integer,r.pages_processed,r.request_count::integer,
+      r.sweep_completed,r.error_code,r.error_message_safe
     FROM analytics_v2.ingestion_runs r LEFT JOIN analytics_v2.account_sync_state s ON s.workspace_id=r.workspace_id AND s.account_id=r.account_id AND s.provider=r.provider
     WHERE r.workspace_id=$1 AND r.account_id=$2 AND r.mode<>'legacy_import' AND r.status<>'running' AND r.source IN('manual','cron','scheduler','backfill') ON CONFLICT(id) DO NOTHING`,[w,a,account.current_handle]);
   // Metadata may have been refreshed while v2 owned the account. Refresh the source fingerprints too.

@@ -123,6 +123,6 @@ export class SyncStore {
         const row = state.rows[0];
         const running = Boolean(row?.active_run_id && row.lease_expires_at && new Date(row.lease_expires_at).getTime() > Date.now());
         return { state: row ?? null, running, history: runs.rows.map(run => run.status === 'running' && (!running || run.id !== row?.active_run_id)
-            ? { ...run, status: run.profile_saved || run.videos_processed > 0 ? 'partial' as const : 'failed' as const, error_code: 'INTERRUPTED', error_message: 'งานอัปเดตหยุดทำงานก่อนเสร็จ' } : run) };
+            ? { ...run, status: run.profile_saved || (run.videos_processed ?? 0) > 0 ? 'partial' as const : 'failed' as const, error_code: 'INTERRUPTED', error_message: 'งานอัปเดตหยุดทำงานก่อนเสร็จ' } : run) };
     }
 }
