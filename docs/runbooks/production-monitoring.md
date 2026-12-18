@@ -110,3 +110,7 @@ Expired rows ที่รอ purge กับ expired rows ที่ถูก ser
 ## Fault drill ที่ต้องผ่าน
 
 จำลอง wrong target/provider, dual lease, old-worker return, API 401/429, storage failure หลังบันทึกแต่ก่อน checkpoint, collector หยุดทำงาน, expired data filter/purge และ stale reader Operator ต้องเห็น signal ที่คาดไว้และเลือก hold/rollback ถูกต้องก่อน G5 ผ่าน ไม่ก่อเหตุเหล่านี้กับ production เพื่อทดสอบ alarm
+
+## Staged operational evidence, 18 December 2026
+
+[Shared quota, durable progress and retention](operational-state.md) now provide a reservation ledger, per-run processing evidence and retention completion checkpoint. No collector, alert destination or production schedule was enabled. Use reservation units rather than logical request starts for quota monitoring; expired/unknown run evidence remains unknown.

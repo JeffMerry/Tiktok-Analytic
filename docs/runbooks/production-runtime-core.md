@@ -46,4 +46,4 @@ Image reads may still download an already tracked CDN image. Disabling metadata 
 
 ## Next dependency
 
-Implement durable run progress, shared quota reservations and retention lifecycle on staging. Then bind the production reader/HTTP runtime and complete data-aware cutover/rollback and monitoring/operator drills. Keep the offline operational gates blocked until actual integration evidence exists; this core alone does not satisfy release readiness.
+The [operational state round](operational-state.md) now implements and rehearses durable progress, shared reservations and retention on staging. Production wiring/provisioning remain blocked. Then bind the production reader/HTTP runtime and complete data-aware cutover/rollback and monitoring/operator drills. Keep the offline operational gates blocked until actual integration evidence exists; this core alone does not satisfy release readiness.
