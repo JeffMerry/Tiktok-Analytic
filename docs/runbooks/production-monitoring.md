@@ -1,5 +1,7 @@
 # Production monitoring plan
 
+Local staging now has an opt-in read-only monitoring endpoint and one-shot collector: [setup, signals and staging evidence](staging-monitoring.md). Production collection and alert delivery remain uninstalled; this does not approve rollout.
+
 สถานะ: **แผน ยังไม่ได้ติดตั้ง collector, alert หรือ dashboard ใหม่** ใช้ประกอบ [rollout gates](production-rollout.md) ค่า threshold ด้านล่างเป็นข้อเสนอเริ่มต้น ต้องผ่าน staging fault drill/วัด baseline ก่อนอนุมัติใช้จริง
 
 ## แหล่งสัญญาณและช่องว่าง

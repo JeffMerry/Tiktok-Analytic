@@ -65,4 +65,6 @@ Local run: `.local/staging-runs/serving-rollback-20261218/`. Private reports and
 
 ## Remaining before production
 
+Basic local signals can now be inspected using the [staging monitoring endpoint and one-shot collector](staging-monitoring.md). It performs no automatic recovery or notification.
+
 Production orchestration and target binding, approved provider operations/retention, current backup restore evidence, representative query/lock-duration benchmarks, release artifact/config verification, monitoring and an operator-approved release window remain gates. A production rollback must also resolve collector admission explicitly. Follow the [production rollback plan](production-rollback.md); this successful local drill does not authorize deployment.
