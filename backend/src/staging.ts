@@ -15,6 +15,7 @@ import { readSyncConfig } from './services/syncConfig';
 import { applyMigrations } from './services/migrations';
 import {applyVerifiedMigrations} from './ops/migrationVerification';
 import {validateMigrationApproval} from './ops/migrationApproval';
+import {verifyBackupForRestore} from './ops/backupLifecycle';
 import { RateLimiter } from './services/security';
 import { followImage, imageHosts } from './services/imageProxy';
 import { resolveStagePaths, validateStageState, stagePort } from './multiplatform/stagingPaths';
@@ -27,7 +28,7 @@ const bin = process.env.POSTGRES_BIN || 'C:/Program Files/PostgreSQL/18/bin';
 const quote = (value: string) => '"' + value.replace(/"/g, '""') + '"';
 const json = (file: string, value: unknown) => fs.writeFileSync(file, JSON.stringify(value, null, 2));
 const read = <T>(file: string): T => JSON.parse(fs.readFileSync(file, 'utf8'));
-interface Backup extends Inventory { archive: string; sha256: string; createdAt: string; scope: string; sourceVersion: string }
+interface Backup extends Inventory { archive: string; sha256: string; createdAt: string; scope: string; sourceVersion: string; expiresAt?:string;reviewer?:string }
 interface Stage { database: string; password: string; port: number; data: string; backupSha256: string }
 
 function insideLocal(file: string) {
@@ -345,6 +346,8 @@ async function verify() {
 // Rehearsal artifacts never replace the original verified stage or its backup pointer.
 const rehearsalPointer = path.join(stageRoot, 'rehearsal-backup.json');
 async function stageBackup() {
+    const ttl=Number(process.env.STAGING_BACKUP_TTL_SECONDS),reviewer=process.env.STAGING_BACKUP_REVIEWER;
+    if(!Number.isInteger(ttl)||ttl<1||ttl>86400||!reviewer?.trim())throw Error('STAGING_BACKUP_LIFETIME_REQUIRED');
     const stage = await openVerifiedStage(root, { runId });
     const state = read<Stage>(stateFile);
     try {
@@ -359,12 +362,15 @@ async function stageBackup() {
             { ...connectionEnv(`postgresql://tiktok_staging:${state.password}@127.0.0.1:${state.port}/${state.database}`), PGSSLMODE: 'disable', PGHOSTADDR: '127.0.0.1', PGOPTIONS: '-c default_transaction_read_only=on' });
         await stage.query('ROLLBACK');
         const manifest: Backup = { ...counts, archive: path.relative(root, archive), sha256: createHash('sha256').update(fs.readFileSync(archive)).digest('hex'), createdAt: new Date().toISOString(), scope: 'local staging public and analytics_v2', sourceVersion: version };
+        manifest.expiresAt=new Date(Date.now()+ttl*1000).toISOString();manifest.reviewer=reviewer;
         json(path.join(directory, 'manifest.json'), manifest);
         json(rehearsalPointer, manifest);
         console.log(JSON.stringify({ backup: manifest.archive, sha256: manifest.sha256, tables: manifest.tables }));
     } finally { await stage.close(); }
 }
 async function stageRestoreBackup() {
+    const approved=read<Backup>(rehearsalPointer);
+    verifyBackupForRestore(root,{...approved,expiresAt:approved.expiresAt??'',reviewer:approved.reviewer??''});
     const stage = await openVerifiedStage(root, { runId });
     await stage.close();
     const state = read<Stage>(stateFile), manifest = read<Backup>(rehearsalPointer);

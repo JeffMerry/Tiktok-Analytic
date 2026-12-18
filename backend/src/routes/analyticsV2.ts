@@ -15,6 +15,7 @@ function number(value:unknown,fallback:number,min:number,max:number) {
 export function createAnalyticsV2Router(runtime:DataRuntime,security:SecurityConfig,options:AnalyticsV2Options={}) {
  if(runtime.mode!=='staging-v2'||!runtime.binding)throw Error('V2 analytics requires a bound staging-v2 runtime');
  const binding={...runtime.binding},router=Router(),now=options.now??(()=>new Date());
+ router.use((_req,res,next)=>{res.setHeader('Cache-Control','no-store');next();});
  router.use(requireWorkspaceContext({SYNC_API_TOKEN:security.syncToken,DEFAULT_WORKSPACE_ID:binding.workspaceId}));
  const read=<T>(work:(reader:ReturnType<typeof createProductionReader>,date:Date)=>Promise<T>)=>runtime.read(async(query:DatabaseQuery)=>{
   const owner=await query(`SELECT writer,provider FROM analytics_v2.writer_ownership WHERE workspace_id=$1 AND account_id=$2`,[binding.workspaceId,binding.accountId]);

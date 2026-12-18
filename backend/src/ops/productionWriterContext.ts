@@ -82,7 +82,7 @@ export async function verifyProductionWriterContext(
     fresh();
     const checkBinding = async () => {
       const rows = (await connection!.query(`SELECT a.id,a.workspace_id,a.platform,a.source_provider,a.policy_version,a.access_basis,
-        a.current_handle,p.retention_days,p.allowed_operations,p.effective_at,o.provider,o.checkpoint
+        a.current_handle,p.retention_days,p.allowed_operations,p.effective_at,p.expires_at,o.provider,o.checkpoint
         FROM analytics_v2.platform_accounts a
         JOIN analytics_v2.source_policy_versions p ON p.id=a.policy_version AND p.provider=a.source_provider AND p.access_basis=a.access_basis
         JOIN analytics_v2.writer_ownership o ON o.workspace_id=a.workspace_id AND o.account_id=a.id
@@ -93,6 +93,7 @@ export async function verifyProductionWriterContext(
         || row.current_handle !== username || row.provider !== binding.providerId
         || row.checkpoint?.environment !== 'production' || row.checkpoint?.stage_only !== undefined
         || row.checkpoint?.release_sha !== c.release.sha || row.retention_days !== (c.policyEvidence as ProductionPolicyEvidence).retentionDays
+        || row.expires_at == null || new Date(row.expires_at).getTime() !== timestamp((c.policyEvidence as ProductionPolicyEvidence).expiresAt)
         || !Array.isArray(row.allowed_operations) || !['sync','analytics'].every(op => row.allowed_operations.includes(op))
         || !Number.isFinite(new Date(row.effective_at).getTime()) || new Date(row.effective_at).getTime() > clock().getTime()) {
         fail('PRODUCTION_WRITER_BINDING_CHANGED');

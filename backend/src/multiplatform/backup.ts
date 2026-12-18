@@ -1,4 +1,5 @@
 import type { DatabaseQuery } from '../config/db';
+import {purgeRetentionBatch} from '../ops/retentionWorker';
 export type Inventory = { tables: { name: string; rows: number; fingerprint: string }[] };
 export const backupSchemas = ['public', 'analytics_v2'] as const;
 export const quoteIdentifier = (value: string) => '"' + value.replace(/"/g, '""') + '"';
@@ -32,6 +33,14 @@ export function verifyInventory(expected: Inventory, actual: Inventory, strict =
 }
 /** Pinned connection required. Run after exact restore verification and before enabling readers. */
 export async function purgeExpiredRestoredData(query: DatabaseQuery, now = new Date()) {
+  const upgraded=(await query("SELECT to_regclass('analytics_v2.retention_checkpoints') AS ready")).rows[0]?.ready;
+  if(upgraded){
+    for(let batch=0;batch<1000;batch++){
+      const result=await purgeRetentionBatch(query,{now,limit:1000});
+      if(!result.morePossible)return;
+    }
+    throw new Error('RESTORE_RETENTION_INCOMPLETE');
+  }
   await query('BEGIN');
   try {
     for (const [table, entity] of [['account_observations','channel_daily_stats'],['publication_observations','video_stats']]) {

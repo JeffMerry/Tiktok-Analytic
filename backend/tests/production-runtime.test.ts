@@ -74,7 +74,7 @@ test('quota denial after profile prevents the next dispatch and records partial 
 test('expiry during reservation stops dispatch and releases local worker bookkeeping',async()=>{
  const f=await productionRuntimeFixture();try{
   const c=await f.context(),p=provider(f.username);
-  const runtime=createProductionRuntime(c,f.binding,p,config,{reserveRequest:async()=>{f.setNow('2026-12-18T00:00:00Z');}});
+  const runtime=createProductionRuntime(c,f.binding,p,config,{reserveRequest:async()=>{f.setNow('2030-01-01T00:00:00Z');}});
   await assert.rejects(runtime.run(f.username,'manual','latest'),/APPROVAL_EXPIRED/);assert.equal(p.calls(),0);await runtime.close();assert.equal(f.closed(),1);
  }finally{await f.pg.close();}
 });
@@ -109,11 +109,11 @@ test('expiry during a write rolls back the transaction and cannot be extended by
   const raw=f.connection.query;
   f.connection.query=(async(sql:string,params?:unknown[])=>{
    const result=await raw(sql,params);
-   if(sql.startsWith('UPDATE public.channels'))f.setNow('2026-12-18T00:00:00Z');
+   if(sql.startsWith('UPDATE public.channels'))f.setNow('2030-01-01T00:00:00Z');
    return result;
   }) as typeof raw;
   const context=await f.context();
-  f.approval.expiresAt='2027-01-01T00:00:00Z';f.config.approval.expiresAt='2027-01-01T00:00:00Z';
+  f.approval.expiresAt='2040-01-01T00:00:00Z';f.config.approval.expiresAt='2040-01-01T00:00:00Z';
   const before=await inventory(f.query);
   await context.query('BEGIN');
   await assert.rejects(context.query("UPDATE public.channels SET display_name='must rollback'"),/APPROVAL_EXPIRED/);
