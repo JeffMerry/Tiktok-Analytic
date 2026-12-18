@@ -65,3 +65,7 @@ An HTTP drill checked all seven report endpoints, period lengths, exact/NULL val
 Production target/policy/retention approval, durable operations and a separately approved release remain required before rollout.
 
 After verification, both Node services and the owned PostgreSQL cluster were stopped. Frozen seed and completed local evidence were retained.
+
+## Optional serving selector
+
+For the explicit local `staging-serving` mode that follows a validated legacy/v2 checkpoint, see [staging serving and rollback](staged-serving-rollback.md). Fixed `staging-v2` remains version-2-only; neither mode switches the deployed frontend.

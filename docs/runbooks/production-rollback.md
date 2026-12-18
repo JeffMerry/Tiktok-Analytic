@@ -1,5 +1,7 @@
 # Production rollback plan: TikTok v2
 
+Local serving integration and read-only rollback drill: [18 December staging evidence and constraints](staged-serving-rollback.md). This does not enable a production rollback command.
+
 สถานะ: **แผน ยังไม่ใช่ production command** ปัจจุบันมีเฉพาะ staging helpers ที่บังคับ local target/`stage_only` เอกสารนี้ไม่อนุญาตให้ข้าม guard หรือเปลี่ยน checkpoint เพื่อสั่ง production
 
 ใช้กับ [rollout](production-rollout.md) และ [monitoring](production-monitoring.md) ต้องเตรียม production orchestration ตาม [implementation plan](../superpowers/plans/2026-12-16-production-rollout-readiness.md) และซ้อมบนสำเนาก่อน
