@@ -15,6 +15,7 @@ export type DataRuntime = {
   binding?: {workspaceId:string;accountId:string;username:string;requiredOperation:'verify'};
   identity?: StageIdentity;
   metadataRefreshAllowed?: boolean;
+  serving?: {sourceInstance:string};
   read<T>(work:(query:DatabaseQuery)=>Promise<T>):Promise<T>;
   close():Promise<void>;
 };
@@ -26,6 +27,10 @@ export async function createDataRuntime(options:DataRuntimeOptions={}):Promise<D
   if(mode!=='legacy'&&mode!=='staging-legacy'&&mode!=='staging-v2') throw new Error('Invalid SYNC_WRITER_MODE');
   if(env.DATA_READER_MODE!==undefined && env.DATA_READER_MODE!==mode) throw new Error('DATA_READER_MODE must match SYNC_WRITER_MODE');
   const config=readSyncConfig(env);
+  if(env.STAGING_SERVING_ENABLED!==undefined&&!['true','false'].includes(env.STAGING_SERVING_ENABLED))throw Error('Invalid STAGING_SERVING_ENABLED');
+  const serving=env.STAGING_SERVING_ENABLED==='true';
+  if(serving&&(mode!=='staging-v2'||!env.STAGING_SERVING_SOURCE_INSTANCE||env.STAGING_SERVING_SOURCE_INSTANCE.length>256))throw Error('Serving requires an explicit staging-v2 source');
+  if(serving&&!options.provider)throw Error('Staged serving requires an explicitly supplied provider');
   const admission=readAdmissionMode(env.SYNC_ADMISSION_MODE);
   if(admission==='paused'&&config.schedulerMode!=='off') throw new Error('Paused admission requires scheduler off');
   if(mode==='legacy') {
@@ -48,6 +53,10 @@ export async function createDataRuntime(options:DataRuntimeOptions={}):Promise<D
     if(accounts.rows.length!==1) throw new Error('Staging runtime requires exactly one selected account');
     const account=accounts.rows[0];
     if(account.platform!=='tiktok'||typeof account.current_handle!=='string'||normalizeUsername(account.current_handle)!==account.current_handle) throw new Error('Invalid bound TikTok account');
+    if(serving){
+      const source=await database.query(`SELECT legacy_id FROM analytics_v2.legacy_mappings WHERE workspace_id=$1 AND target_id=$2 AND entity='channels' AND source_instance=$3`,[env.SYNC_WORKSPACE_ID,account.id,env.STAGING_SERVING_SOURCE_INSTANCE]);
+      if(source.rows.length!==1)throw Error('Serving source is not bound to the account');
+    }
     if(mode==='staging-v2') {
       const policy=await database.query(`SELECT id FROM analytics_v2.source_policy_versions WHERE id=$1 AND provider=$2 AND access_basis=$3 AND allowed_operations ? 'sync' AND effective_at<=now()`,[env.SYNC_POLICY_VERSION,env.SYNC_PROVIDER_ID,env.SYNC_ACCESS_BASIS]);
       if(policy.rows.length!==1) throw new Error('Policy does not authorize bound sync');
@@ -63,6 +72,7 @@ export async function createDataRuntime(options:DataRuntimeOptions={}):Promise<D
     }
     applySyncAdmission(sync,admission);
     return {mode,database,sync,config,binding,identity:stage.identity,metadataRefreshAllowed:false,
+      ...(serving?{serving:{sourceInstance:env.STAGING_SERVING_SOURCE_INSTANCE!}}:{}),
       read:work=>onStage(stage.query,async()=>{
         await stage.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
         try {const result=await work(stage.query);await stage.query('COMMIT');return result;}
