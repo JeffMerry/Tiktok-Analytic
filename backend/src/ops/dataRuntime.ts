@@ -16,6 +16,7 @@ export type DataRuntime = {
   identity?: StageIdentity;
   metadataRefreshAllowed?: boolean;
   serving?: {sourceInstance:string};
+  monitoring?: {budgetId?:string};
   read<T>(work:(query:DatabaseQuery)=>Promise<T>):Promise<T>;
   close():Promise<void>;
 };
@@ -31,6 +32,10 @@ export async function createDataRuntime(options:DataRuntimeOptions={}):Promise<D
   const serving=env.STAGING_SERVING_ENABLED==='true';
   if(serving&&(mode!=='staging-v2'||!env.STAGING_SERVING_SOURCE_INSTANCE||env.STAGING_SERVING_SOURCE_INSTANCE.length>256))throw Error('Serving requires an explicit staging-v2 source');
   if(serving&&!options.provider)throw Error('Staged serving requires an explicitly supplied provider');
+  if(env.STAGING_MONITORING_ENABLED!==undefined&&!['true','false'].includes(env.STAGING_MONITORING_ENABLED))throw Error('Invalid STAGING_MONITORING_ENABLED');
+  const monitoring=env.STAGING_MONITORING_ENABLED==='true';
+  if(monitoring&&!serving)throw Error('Staged monitoring requires explicit staged serving');
+  if(env.STAGING_MONITORING_BUDGET_ID!==undefined&&(!monitoring||!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(env.STAGING_MONITORING_BUDGET_ID)))throw Error('Invalid staging monitoring budget binding');
   const admission=readAdmissionMode(env.SYNC_ADMISSION_MODE);
   if(admission==='paused'&&config.schedulerMode!=='off') throw new Error('Paused admission requires scheduler off');
   if(mode==='legacy') {
@@ -73,6 +78,7 @@ export async function createDataRuntime(options:DataRuntimeOptions={}):Promise<D
     applySyncAdmission(sync,admission);
     return {mode,database,sync,config,binding,identity:stage.identity,metadataRefreshAllowed:false,
       ...(serving?{serving:{sourceInstance:env.STAGING_SERVING_SOURCE_INSTANCE!}}:{}),
+      ...(monitoring?{monitoring:{budgetId:env.STAGING_MONITORING_BUDGET_ID}}:{}),
       read:work=>onStage(stage.query,async()=>{
         await stage.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
         try {const result=await work(stage.query);await stage.query('COMMIT');return result;}

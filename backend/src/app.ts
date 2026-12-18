@@ -5,6 +5,7 @@ import { createLegacyAnalyticsRouter } from './routes/analytics';
 import { createAnalyticsV2Router,type AnalyticsV2Options } from './routes/analyticsV2';
 import {createStagedServingRouter} from './routes/stagedServing';
 import {createStagedServingStatusRouter} from './routes/stagedServingStatus';
+import {createStagingMonitoringRouter} from './routes/stagingMonitoring';
 import { createSyncRouter } from './routes/sync';
 import { startCronJobs } from './services/scheduler';
 import { checkSyncSchema } from './checkSyncSchema';
@@ -31,6 +32,7 @@ export function createApplication(runtime: DataRuntime, security: SecurityConfig
             application.use('/api/serving/analytics',rateGuard(limiter,'serving-read',180),createStagedServingRouter(runtime,security,options.serving));
             application.use('/api/serving',createStagedServingStatusRouter(runtime,security));
         }
+        if(runtime.monitoring)application.use('/api/staging/monitoring',createStagingMonitoringRouter(runtime,security));
         application.use('/api/analytics', (_req, res) => {
             res.status(409).json({ status: 'Error', code: 'READER_VERSION_REQUIRED', message: 'Use the staged v2 analytics API' });
         });

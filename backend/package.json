@@ -12,6 +12,7 @@
     "check:v2-release": "tsx src/productionPreflight.ts --v2-release",
     "security:keys": "tsx src/securityKeys.ts",
     "staging": "tsx src/staging.ts",
+    "monitor:staging": "tsx src/ops/stagingMonitorCli.ts",
     "multiplatform": "tsx src/multiplatform/cli.ts",
     "test": "tsx --test tests/*.test.ts",
     "build": "tsc",
