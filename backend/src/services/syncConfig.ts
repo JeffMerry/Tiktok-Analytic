@@ -5,6 +5,12 @@ export interface SyncConfig {
     backfillPages: number;
     delayMs: number;
     olderRefreshHours: number;
+    /** Extra random wait, 0..delayJitterMs, added to delayMs between upstream calls. */
+    delayJitterMs: number;
+    /** Manual refreshes list clips at most this often; in between they refresh the profile only. 0 = always. */
+    manualPostsEveryHours: number;
+    /** The scheduled run starts after a random 0..startJitterMinutes wait. */
+    startJitterMinutes: number;
 }
 
 function integer(env: NodeJS.ProcessEnv, key: string, fallback: number, min: number, max: number) {
@@ -24,12 +30,29 @@ export function readSyncConfig(env: NodeJS.ProcessEnv = process.env): SyncConfig
         backfillPages: integer(env, 'SYNC_BACKFILL_PAGES_PER_RUN', 5, 1, 20),
         delayMs: integer(env, 'SYNC_REQUEST_DELAY_MS', 1500, 0, 10000),
         olderRefreshHours: integer(env, 'SYNC_OLDER_REFRESH_HOURS', 24, 1, 720),
+        delayJitterMs: 0,
+        manualPostsEveryHours: 0,
+        startJitterMinutes: integer(env, 'SYNC_START_JITTER_MINUTES', 0, 0, 180),
     };
 }
 
+// TikTok allows letters, digits, _ and .; YouTube handles may also contain -.
+const HANDLE_PATTERNS: Record<string, RegExp> = {
+    tiktok: /^[a-z0-9_.]{1,100}$/,
+    youtube: /^[a-z0-9_.-]{3,100}$/,
+    instagram: /^[a-z0-9_.]{1,30}$/,
+    facebook: /^[a-z0-9.]{1,100}$/,
+};
+
+/** Lower-case handle without @, or an error when it does not fit the platform's handle rules. */
+export function normalizeHandle(value: unknown, platform = 'tiktok'): string {
+    const pattern = HANDLE_PATTERNS[platform];
+    if (typeof value !== 'string' || !pattern) throw new Error('Invalid handle');
+    const handle = value.trim().replace(/^@/, '').toLowerCase();
+    if (!pattern.test(handle)) throw new Error('Invalid handle');
+    return handle;
+}
+
 export function normalizeUsername(value: unknown): string {
-    if (typeof value !== 'string') throw new Error('Invalid TikTok username');
-    const username = value.trim().replace(/^@/, '').toLowerCase();
-    if (!/^[a-z0-9_.]{1,100}$/.test(username)) throw new Error('Invalid TikTok username');
-    return username;
+    return normalizeHandle(value, 'tiktok');
 }

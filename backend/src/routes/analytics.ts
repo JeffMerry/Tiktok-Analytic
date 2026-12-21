@@ -1,27 +1,25 @@
 import { Router, Request, Response } from 'express';
 import db, {type DatabaseQuery} from '../config/db';
 import {RateLimiter} from '../services/security';
-import { createImageProxyRouter, type KnownImage } from '../services/imageProxy';
+import { createImageProxyRouter } from '../services/imageProxy';
 import { getGrowth } from '../services/growth';
 import { parseDays, reportingDate } from '../services/reporting';
 import { getOverview } from '../services/overview';
 
-export function createLegacyAnalyticsRouter(databaseQuery: DatabaseQuery = (text,params)=>db.query(text,params), options: {refreshAllowed?:boolean;cacheMaxAgeSeconds?:number;limiter?:Pick<RateLimiter,'consume'>;boundUsername?:string} = {}) {
+export function createAnalyticsRouter(databaseQuery: DatabaseQuery = (text,params)=>db.query(text,params), options: {cacheMaxAgeSeconds?:number;limiter?:Pick<RateLimiter,'consume'>;now?:()=>Date} = {}) {
 const router = Router();
-if(options.boundUsername) router.param('username', (_req,res,next,value)=>{if(value!==options.boundUsername){res.status(404).json({status:'Error',message:'ไม่พบช่องในระบบ'});return;}next();});
+// Every route below reads TikTok accounts; other platforms get their own routes in phase 2.
+const ACCOUNT_ID = `SELECT id FROM social.accounts WHERE platform = 'tiktok' AND handle = $1`;
+const now = options.now ?? (() => new Date());
 
-router.use(createImageProxyRouter(databaseQuery,undefined,options.limiter??new RateLimiter(databaseQuery),undefined,{refreshAllowed:options.refreshAllowed??true,cacheMaxAgeSeconds:options.cacheMaxAgeSeconds,lookup:options.boundUsername?async url=>{
- const result=await databaseQuery<KnownImage>(`SELECT v.video_id,c.username,'video' AS kind FROM videos v JOIN channels c ON c.id=v.channel_id WHERE v.cover_url=$1 AND c.username=$2
- UNION ALL SELECT NULL AS video_id,username,'avatar' AS kind FROM channels WHERE avatar_url=$1 AND username=$2 LIMIT 1`,[url,options.boundUsername]);
- return result.rows[0]??null;
-}:undefined}));
+router.use(createImageProxyRouter(databaseQuery,undefined,options.limiter??new RateLimiter(databaseQuery),undefined,{cacheMaxAgeSeconds:options.cacheMaxAgeSeconds}));
 
 router.get('/overview/:username', async (req: Request, res: Response) => {
     let days: number;
     try { days = parseDays(req.query.days); }
     catch (error) { return res.status(400).json({ status: 'Error', message: (error as Error).message }); }
     try {
-        const data = await getOverview(String(req.params.username), days, databaseQuery);
+        const data = await getOverview(String(req.params.username), days, databaseQuery, now());
         if (!data) return res.status(404).json({ status: 'Error', message: 'ไม่พบช่องในระบบ' });
         res.json({ status: 'Success', data });
     } catch (error) {
@@ -40,12 +38,12 @@ router.get('/channel/:username', async (req: Request, res: Response) => {
 
         const channelQuery = `
             SELECT
-                c.id, c.username, c.display_name, c.avatar_url, c.is_verified,
-                ds.followers, ds.total_likes as likes_count, ds.video_count, ds.record_date
-            FROM channels c
-            LEFT JOIN channel_daily_stats ds ON c.id = ds.channel_id
-            WHERE c.username = $1
-            ORDER BY ds.record_date DESC
+                c.id, c.handle AS username, c.display_name, c.avatar_url, c.is_verified,
+                ds.followers, ds.likes as likes_count, ds.posts_count AS video_count, ds.date AS record_date
+            FROM social.accounts c
+            LEFT JOIN social.account_snapshots ds ON c.id = ds.account_id
+            WHERE c.platform = 'tiktok' AND c.handle = $1
+            ORDER BY ds.date DESC
             LIMIT 1;
         `;
         const channelRes = await databaseQuery(channelQuery, [username]);
@@ -69,15 +67,15 @@ router.get('/channel/:username', async (req: Request, res: Response) => {
                         ELSE 0 END
                     ), 2
                 ), 0) as avg_engagement_rate
-            FROM videos v
+            FROM social.posts v
             LEFT JOIN LATERAL (
-                SELECT views, likes, comments, shares, favorites
-                FROM video_stats
-                WHERE video_id = v.id
+                SELECT views, likes, comments, shares, saves AS favorites
+                FROM social.post_snapshots
+                WHERE post_id = v.id
                 ORDER BY fetched_at DESC
                 LIMIT 1
             ) vs ON true
-            WHERE v.channel_id = $1;
+            WHERE v.account_id = $1;
         `;
 
         const statsRes = await databaseQuery(statsQuery, [channel.id]);
@@ -86,9 +84,9 @@ router.get('/channel/:username', async (req: Request, res: Response) => {
         // Top Performing Video
         const topVideoQuery = `
             SELECT 
-                v.video_id as tiktok_video_id, 
+                v.platform_post_id as tiktok_video_id, 
                 v.caption, 
-                v.cover_url, 
+                v.thumbnail_url AS cover_url, 
                 COALESCE(vs.views, 0) as views_count, 
                 COALESCE(vs.likes, 0) as likes_count, 
                 COALESCE(ROUND(
@@ -96,22 +94,22 @@ router.get('/channel/:username', async (req: Request, res: Response) => {
                     THEN (((vs.likes + vs.comments + vs.shares)::numeric / vs.views) * 100)
                     ELSE 0 END, 2
                 ), 0) as engagement_rate, 
-                v.posted_at
-            FROM videos v
+                v.published_at AS posted_at
+            FROM social.posts v
             LEFT JOIN LATERAL (
-                SELECT views, likes, comments, shares, favorites
-                FROM video_stats
-                WHERE video_id = v.id
+                SELECT views, likes, comments, shares, saves AS favorites
+                FROM social.post_snapshots
+                WHERE post_id = v.id
                 ORDER BY fetched_at DESC
                 LIMIT 1
             ) vs ON true
-            WHERE v.channel_id = $1
-            ORDER BY vs.views DESC NULLS LAST
+            WHERE v.account_id = $1
+            ORDER BY vs.views DESC NULLS LAST, v.id DESC
             LIMIT 1;
         `;
         const topVideoRes = await databaseQuery(topVideoQuery, [channel.id]);
 
-        const growth = await getGrowth(channel.id, days, databaseQuery);
+        const growth = await getGrowth(channel.id, days, databaseQuery, now());
         const followersChange = growth.summary.followers.percent;
         const likesChange = growth.summary.likes.percent;
         const viewsChange = growth.summary.views.percent;
@@ -177,13 +175,13 @@ router.get('/videos/:username', async (req: Request, res: Response) => {
             likes_count: 'vs.likes',
             comments_count: 'vs.comments',
             shares_count: 'vs.shares',
-            posted_at: 'v.posted_at'
+            posted_at: 'v.published_at'
         };
-        const sortBy = sortColumnMap[sortByParam] || 'v.posted_at';
+        const sortBy = sortColumnMap[sortByParam] || 'v.published_at';
         const order = (req.query.order as string)?.toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
         const search = req.query.search ? `%${req.query.search}%` : null;
 
-        const channelRes = await databaseQuery<{ id: number }>('SELECT id FROM channels WHERE username = $1', [username]);
+        const channelRes = await databaseQuery<{ id: number }>(ACCOUNT_ID, [username]);
         if (channelRes.rows.length === 0) {
             return res.status(404).json({ status: 'Error', message: 'ไม่พบช่องในระบบนี้' });
         }
@@ -191,10 +189,10 @@ router.get('/videos/:username', async (req: Request, res: Response) => {
 
         let videosQuery = `
             SELECT 
-                v.video_id as tiktok_video_id, 
+                v.platform_post_id as tiktok_video_id, 
                 v.caption, 
-                v.cover_url, 
-                v.duration, 
+                v.thumbnail_url AS cover_url, 
+                v.duration_sec AS duration, 
                 COALESCE(vs.views, 0) as views_count, 
                 COALESCE(vs.likes, 0) as likes_count, 
                 COALESCE(vs.comments, 0) as comments_count, 
@@ -205,16 +203,16 @@ router.get('/videos/:username', async (req: Request, res: Response) => {
                     THEN (((vs.likes + vs.comments + vs.shares)::numeric / vs.views) * 100)
                     ELSE 0 END, 2
                 ), 0) as engagement_rate, 
-                v.posted_at
-            FROM videos v
+                v.published_at AS posted_at
+            FROM social.posts v
             LEFT JOIN LATERAL (
-                SELECT views, likes, comments, shares, favorites
-                FROM video_stats
-                WHERE video_id = v.id
+                SELECT views, likes, comments, shares, saves AS favorites
+                FROM social.post_snapshots
+                WHERE post_id = v.id
                 ORDER BY fetched_at DESC
                 LIMIT 1
             ) vs ON true
-            WHERE v.channel_id = $1
+            WHERE v.account_id = $1
         `;
         const queryParams: any[] = [channelId];
 
@@ -223,12 +221,12 @@ router.get('/videos/:username', async (req: Request, res: Response) => {
             videosQuery += ` AND v.caption ILIKE $${queryParams.length}`;
         }
 
-        videosQuery += ` ORDER BY ${sortBy} ${order} NULLS LAST LIMIT $${queryParams.length + 1} OFFSET $${queryParams.length + 2}`;
+        videosQuery += ` ORDER BY ${sortBy} ${order} NULLS LAST, v.id DESC LIMIT $${queryParams.length + 1} OFFSET $${queryParams.length + 2}`;
         queryParams.push(limit, offset);
 
         const videosRes = await databaseQuery(videosQuery, queryParams);
 
-        let countQuery = `SELECT COUNT(id) FROM videos WHERE channel_id = $1`;
+        let countQuery = `SELECT COUNT(id) FROM social.posts WHERE account_id = $1`;
         const countParams: any[] = [channelId];
         if (search) {
             countParams.push(search);
@@ -258,11 +256,11 @@ router.get('/trends/:username', async (req: Request, res: Response) => {
         const { username } = req.params;
 
         const query = `
-            SELECT ds.followers as followers_count, ds.total_likes as likes_count, ds.video_count, ds.record_date
-            FROM channel_daily_stats ds
-            JOIN channels c ON c.id = ds.channel_id
-            WHERE c.username = $1
-            ORDER BY ds.record_date ASC;
+            SELECT ds.followers as followers_count, ds.likes as likes_count, ds.posts_count AS video_count, ds.date AS record_date
+            FROM social.account_snapshots ds
+            JOIN social.accounts c ON c.id = ds.account_id
+            WHERE c.platform = 'tiktok' AND c.handle = $1
+            ORDER BY ds.date ASC;
         `;
         const result = await databaseQuery(query, [username]);
 
@@ -280,7 +278,7 @@ router.get('/best-time/:username', async (req: Request, res: Response) => {
     try {
         const { username } = req.params;
 
-        const channelRes = await databaseQuery<{ id: number }>('SELECT id FROM channels WHERE username = $1', [username]);
+        const channelRes = await databaseQuery<{ id: number }>(ACCOUNT_ID, [username]);
         if (channelRes.rows.length === 0) {
             return res.status(404).json({ status: 'Error', message: 'ไม่พบช่องนี้ในระบบ' });
         }
@@ -289,7 +287,7 @@ router.get('/best-time/:username', async (req: Request, res: Response) => {
         // 1. ดึงสถิติตามวันในสัปดาห์ (0 = อาทิตย์, 1 = จันทร์, ..., 6 = เสาร์)
         const dayQuery = `
             SELECT 
-                EXTRACT(DOW FROM (v.posted_at AT TIME ZONE 'Asia/Bangkok')) as day_index,
+                EXTRACT(DOW FROM (v.published_at AT TIME ZONE 'Asia/Bangkok')) as day_index,
                 COUNT(v.id) as video_count,
                 COALESCE(ROUND(AVG(vs.views), 0), 0) as avg_views,
                 COALESCE(ROUND(AVG(vs.likes), 0), 0) as avg_likes,
@@ -300,15 +298,15 @@ router.get('/best-time/:username', async (req: Request, res: Response) => {
                         ELSE 0 END
                     ), 2
                 ), 0) as avg_engagement
-            FROM videos v
+            FROM social.posts v
             LEFT JOIN LATERAL (
-                SELECT views, likes, comments, shares, favorites
-                FROM video_stats
-                WHERE video_id = v.id
+                SELECT views, likes, comments, shares, saves AS favorites
+                FROM social.post_snapshots
+                WHERE post_id = v.id
                 ORDER BY fetched_at DESC
                 LIMIT 1
             ) vs ON true
-            WHERE v.channel_id = $1
+            WHERE v.account_id = $1
             GROUP BY day_index
             ORDER BY day_index ASC;
         `;
@@ -317,7 +315,7 @@ router.get('/best-time/:username', async (req: Request, res: Response) => {
         // 2. ดึงสถิติตามชั่วโมงในวัน (0 - 23 น.)
         const hourQuery = `
             SELECT 
-                EXTRACT(HOUR FROM (v.posted_at AT TIME ZONE 'Asia/Bangkok')) as hour_index,
+                EXTRACT(HOUR FROM (v.published_at AT TIME ZONE 'Asia/Bangkok')) as hour_index,
                 COUNT(v.id) as video_count,
                 COALESCE(ROUND(AVG(vs.views), 0), 0) as avg_views,
                 COALESCE(ROUND(AVG(vs.likes), 0), 0) as avg_likes,
@@ -328,15 +326,15 @@ router.get('/best-time/:username', async (req: Request, res: Response) => {
                         ELSE 0 END
                     ), 2
                 ), 0) as avg_engagement
-            FROM videos v
+            FROM social.posts v
             LEFT JOIN LATERAL (
-                SELECT views, likes, comments, shares, favorites
-                FROM video_stats
-                WHERE video_id = v.id
+                SELECT views, likes, comments, shares, saves AS favorites
+                FROM social.post_snapshots
+                WHERE post_id = v.id
                 ORDER BY fetched_at DESC
                 LIMIT 1
             ) vs ON true
-            WHERE v.channel_id = $1
+            WHERE v.account_id = $1
             GROUP BY hour_index
             ORDER BY hour_index ASC;
         `;
@@ -345,8 +343,8 @@ router.get('/best-time/:username', async (req: Request, res: Response) => {
         // 3. ดึงสถิติ Heatmap Matrix (7 วัน x 24 ชั่วโมง)
         const matrixQuery = `
             SELECT 
-                EXTRACT(DOW FROM (v.posted_at AT TIME ZONE 'Asia/Bangkok')) as day_index,
-                EXTRACT(HOUR FROM (v.posted_at AT TIME ZONE 'Asia/Bangkok')) as hour_index,
+                EXTRACT(DOW FROM (v.published_at AT TIME ZONE 'Asia/Bangkok')) as day_index,
+                EXTRACT(HOUR FROM (v.published_at AT TIME ZONE 'Asia/Bangkok')) as hour_index,
                 COUNT(v.id) as video_count,
                 COALESCE(ROUND(AVG(vs.views), 0), 0) as avg_views,
                 COALESCE(ROUND(
@@ -356,15 +354,15 @@ router.get('/best-time/:username', async (req: Request, res: Response) => {
                         ELSE 0 END
                     ), 2
                 ), 0) as avg_engagement
-            FROM videos v
+            FROM social.posts v
             LEFT JOIN LATERAL (
-                SELECT views, likes, comments, shares, favorites
-                FROM video_stats
-                WHERE video_id = v.id
+                SELECT views, likes, comments, shares, saves AS favorites
+                FROM social.post_snapshots
+                WHERE post_id = v.id
                 ORDER BY fetched_at DESC
                 LIMIT 1
             ) vs ON true
-            WHERE v.channel_id = $1
+            WHERE v.account_id = $1
             GROUP BY day_index, hour_index;
         `;
         const matrixRes = await databaseQuery(matrixQuery, [channelId]);
@@ -469,9 +467,9 @@ router.get('/growth/:username', async (req: Request, res: Response) => {
     try { days = parseDays(req.query.days); }
     catch (error) { return res.status(400).json({ status: 'Error', message: (error as Error).message }); }
     try {
-        const channel = await databaseQuery<{ id: number }>('SELECT id FROM channels WHERE username = $1', [req.params.username]);
+        const channel = await databaseQuery<{ id: number }>(ACCOUNT_ID, [req.params.username]);
         if (!channel.rows.length) return res.status(404).json({ status: 'Error', message: 'ไม่พบช่องในระบบ' });
-        res.json({ status: 'Success', data: await getGrowth(channel.rows[0].id, days, databaseQuery) });
+        res.json({ status: 'Success', data: await getGrowth(channel.rows[0].id, days, databaseQuery, now()) });
     } catch (error) {
         res.status(500).json({ status: 'Error', message: (error as Error).message });
     }
@@ -483,7 +481,7 @@ router.get('/calendar/:username', async (req: Request, res:Response) => {
         const { username } = req.params;
 
         //รับค่า year เเละ month จาก query string (ถ้าไม่ส่งมา ให้ใช้ปีเเละเดือนปัจจุบัน)
-        const [currentYear, currentMonth] = reportingDate().split('-').map(Number);
+        const [currentYear, currentMonth] = reportingDate(now()).split('-').map(Number);
         const year = req.query.year === undefined ? currentYear : Number(req.query.year);
         const month = req.query.month === undefined ? currentMonth : Number(req.query.month);
         if (!Number.isInteger(year) || year < 2000 || year > 2100 || !Number.isInteger(month) || month < 1 || month > 12) {
@@ -492,7 +490,7 @@ router.get('/calendar/:username', async (req: Request, res:Response) => {
 
         // ตรวจสอบหา channel_id จาก username
         const channelRes = await databaseQuery<{ id: number}>(
-            'SELECT id FROM channels WHERE username = $1',
+            ACCOUNT_ID,
             [username]
         );
         if (channelRes.rows.length === 0){
@@ -505,13 +503,13 @@ router.get('/calendar/:username', async (req: Request, res:Response) => {
         const query = `
             SELECT
                 v.id,
-                v.video_id,
+                v.platform_post_id AS video_id,
                 v.caption,
-                v.cover_url,
-                v.duration,
-                v.posted_at,
-                EXTRACT(DAY FROM (v.posted_at AT TIME ZONE 'Asia/Bangkok'))::int AS post_day,
-                TO_CHAR(v.posted_at AT TIME ZONE 'Asia/Bangkok','HH12:MI AM') AS post_time,
+                v.thumbnail_url AS cover_url,
+                v.duration_sec AS duration,
+                v.published_at AS posted_at,
+                EXTRACT(DAY FROM (v.published_at AT TIME ZONE 'Asia/Bangkok'))::int AS post_day,
+                TO_CHAR(v.published_at AT TIME ZONE 'Asia/Bangkok','HH12:MI AM') AS post_time,
                 COALESCE(vs.views, 0) AS views,
                 COALESCE(vs.likes, 0) AS likes,
                 COALESCE(vs.comments, 0) AS comments,
@@ -521,18 +519,18 @@ router.get('/calendar/:username', async (req: Request, res:Response) => {
                     THEN (((vs.likes + vs.comments + vs.shares)::numeric / vs.views) * 100)
                     ELSE 0 END, 2
                 ),0) AS engagement_rate
-            FROM videos v
+            FROM social.posts v
             LEFT JOIN LATERAL (
-                    SELECT views, likes, comments, shares
-                    FROM video_stats
-                    WHERE video_id = v.id
-                    ORDER BY fetched_at DESC
-                    LIMIT 1
+                    SELECT views, likes, comments, shares, saves AS favorites
+                FROM social.post_snapshots
+                WHERE post_id = v.id
+                ORDER BY fetched_at DESC
+                LIMIT 1
             ) vs ON true
-            WHERE v.channel_id = $1
-              AND EXTRACT(YEAR FROM (v.posted_at AT TIME ZONE 'Asia/Bangkok')) = $2
-              AND EXTRACT(MONTH FROM (v.posted_at AT TIME ZONE 'Asia/Bangkok')) = $3
-            ORDER BY v.posted_at ASC;
+            WHERE v.account_id = $1
+              AND EXTRACT(YEAR FROM (v.published_at AT TIME ZONE 'Asia/Bangkok')) = $2
+              AND EXTRACT(MONTH FROM (v.published_at AT TIME ZONE 'Asia/Bangkok')) = $3
+            ORDER BY v.published_at ASC, v.id ASC;
         `;
         
         const videosRes = await databaseQuery(query, [channelId, year, month]);
@@ -541,12 +539,12 @@ router.get('/calendar/:username', async (req: Request, res:Response) => {
         // Query สรุปจำนวนคลิปและวันที่ลงคลิปของทั้ง 12 เดือนในปีนั้น (สำหรับ Year View)
         const yearStatsRes = await databaseQuery(`
             SELECT 
-                EXTRACT(MONTH FROM (posted_at AT TIME ZONE 'Asia/Bangkok'))::int AS month_num,
+                EXTRACT(MONTH FROM (published_at AT TIME ZONE 'Asia/Bangkok'))::int AS month_num,
                 COUNT(id)::int AS video_count,
-                ARRAY_AGG(DISTINCT EXTRACT(DAY FROM (posted_at AT TIME ZONE 'Asia/Bangkok'))::int) AS active_days
-            FROM videos
-            WHERE channel_id = $1
-              AND EXTRACT(YEAR FROM (posted_at AT TIME ZONE 'Asia/Bangkok')) = $2
+                ARRAY_AGG(DISTINCT EXTRACT(DAY FROM (published_at AT TIME ZONE 'Asia/Bangkok'))::int) AS active_days
+            FROM social.posts
+            WHERE account_id = $1
+              AND EXTRACT(YEAR FROM (published_at AT TIME ZONE 'Asia/Bangkok')) = $2
             GROUP BY month_num;
         `, [channelId, year]);
 
@@ -588,4 +586,4 @@ router.get('/calendar/:username', async (req: Request, res:Response) => {
 
 return router;
 }
-export default createLegacyAnalyticsRouter();
+export default createAnalyticsRouter();

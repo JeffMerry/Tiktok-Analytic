@@ -1,30 +1,27 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
-import type { Database, DatabaseQuery } from '../src/config/db';
 import { SyncStore } from '../src/services/syncStore';
 import { SyncService } from '../src/services/syncService';
 import { readSyncConfig, normalizeUsername } from '../src/services/syncConfig';
-import { LeaseLostError, SyncBusyError, SyncError, TikTokProvider, VideoSnapshot } from '../src/services/syncTypes';
-import { TikwmProvider, parseVideo } from '../src/services/tiktokApi';
-import { syncAllChannels, startCronJobs } from '../src/services/scheduler';
+import { type Collector, LeaseLostError, type PostSnapshot, SyncBusyError, SyncError } from '../src/services/syncTypes';
+import { TikwmProvider, parseVideo } from '../src/collectors/tiktok';
+import { syncAllAccounts, startCronJobs } from '../src/services/scheduler';
+import { createDatabase } from './helpers/legacyFixture';
 import { checkSyncSchema } from '../src/checkSyncSchema';
 
-const schema = readFileSync(resolve(__dirname, '../schema.sql'), 'utf8');
 const config = { ...readSyncConfig({}), olderPages: 1, backfillPages: 1, delayMs: 0 };
-const profile = (videoCount = 1) => ({ username: 'demo', displayName: 'Demo', avatarUrl: '', isVerified: false, followers: 10, likes: 20, videoCount });
-const video = (id: string, views = 100): VideoSnapshot => ({ videoId: id, caption: id, coverUrl: '', duration: 10,
-    postedAt: new Date('2026-01-01T00:00:00Z'), views, likes: 10, comments: 1, shares: 2, favorites: 0 });
-const provider = (): TikTokProvider => ({ profile: async () => profile(), posts: async () => ({ videos: [video('one')], nextCursor: null }) });
+const profile = (postsCount = 1) => ({ handle: 'demo', displayName: 'Demo', avatarUrl: '', isVerified: false, followers: 10, likes: 20, postsCount });
+const video = (id: string, views = 100): PostSnapshot => ({ postId: id, caption: id, thumbnailUrl: '', duration: 10,
+    publishedAt: new Date('2026-01-01T00:00:00Z'), views, likes: 10, comments: 1, shares: 2, saves: 0 });
+const provider = (): Collector => ({ profile: async () => profile(), posts: async () => ({ posts: [video('one')], nextCursor: null }) });
+/** The store rejects a negative counter, which stands in for any storage failure in the middle of a page. */
+const UNSTORABLE = -1;
 
-async function fixture(work: (pg: PGlite, store: SyncStore, service: (upstream: TikTokProvider) => SyncService) => Promise<void>) {
-    const pg = new PGlite();
-    const query = (async (sql: string, params?: unknown[]) => pg.query(sql, params)) as DatabaseQuery;
-    const database: Database = { query, transaction: work => pg.transaction(tx => work(((sql, params) => tx.query(sql, params)) as DatabaseQuery)) };
-    const store = new SyncStore(database);
-    try { await pg.exec(schema); await work(pg, store, upstream => new SyncService(store, upstream, config, async () => {})); }
+async function fixture(work: (pg: PGlite, store: SyncStore, service: (upstream: Collector) => SyncService) => Promise<void>) {
+    const { pg, database } = await createDatabase();
+    const store = new SyncStore(database, 'tiktok');
+    try { await work(pg, store, upstream => new SyncService(store, upstream, config, async () => {})); }
     finally { await pg.close(); }
 }
 
@@ -36,8 +33,12 @@ test('successful sync records committed progress and backend completion time', (
     assert.equal(result.run?.api_requests, 2);
     const status = await store.status('demo');
     assert.equal(status.running, false);
-    assert.equal(new Date(status.state!.last_successful_at!).getTime(), new Date(result.run!.finished_at!).getTime());
-    assert.equal((await pg.query('SELECT * FROM video_stats')).rows.length, 1);
+    assert.equal(new Date(status.state!.last_success_at!).getTime(), new Date(result.run!.finished_at!).getTime());
+    assert.equal((await pg.query('SELECT * FROM social.post_snapshots')).rows.length, 1);
+    // A second sync on the same Bangkok date replaces that date's snapshot instead of adding one.
+    await service(provider()).run('demo', 'manual', 'latest');
+    assert.equal((await pg.query('SELECT * FROM social.post_snapshots')).rows.length, 1);
+    assert.equal((await pg.query('SELECT * FROM social.account_snapshots')).rows.length, 1);
 }));
 
 test('a concurrent manual/cron request cannot acquire the same normalized channel', () => fixture(async (_pg, _store, service) => {
@@ -45,7 +46,7 @@ test('a concurrent manual/cron request cannot acquire the same normalized channe
     const ready = new Promise<void>(resolve => { entered = resolve; });
     const gate = new Promise<void>(resolve => { resume = resolve; });
     const upstream = provider();
-    upstream.posts = async () => { entered(); await gate; return { videos: [video('one')], nextCursor: null }; };
+    upstream.posts = async () => { entered(); await gate; return { posts: [video('one')], nextCursor: null }; };
     const first = service(upstream).run('Demo', 'manual', 'latest');
     await ready;
     try { await assert.rejects(service(provider()).run('@DEMO', 'cron', 'rotating'), SyncBusyError); }
@@ -55,7 +56,7 @@ test('a concurrent manual/cron request cannot acquire the same normalized channe
 
 test('profile-only partial sync does not replace the last successful timestamp', () => fixture(async (_pg, store, service) => {
     await service(provider()).run('demo', 'manual', 'latest');
-    const before = (await store.status('demo')).state!.last_successful_at;
+    const before = (await store.status('demo')).state!.last_success_at;
     const upstream = provider();
     upstream.posts = async () => { throw new SyncError('UPSTREAM_RATE_LIMIT', 'โควตาหมด'); };
     const result = await service(upstream).run('demo', 'manual', 'latest');
@@ -63,7 +64,7 @@ test('profile-only partial sync does not replace the last successful timestamp',
     assert.equal(result.run?.profile_saved, true);
     assert.equal(result.run?.videos_processed, 0);
     assert.equal(result.run?.error_code, 'UPSTREAM_RATE_LIMIT');
-    assert.equal(new Date((await store.status('demo')).state!.last_successful_at!).getTime(), new Date(before!).getTime());
+    assert.equal(new Date((await store.status('demo')).state!.last_success_at!).getTime(), new Date(before!).getTime());
 }));
 
 test('failure before the profile is saved is recorded as failed with no success timestamp', () => fixture(async (_pg, store, service) => {
@@ -72,7 +73,7 @@ test('failure before the profile is saved is recorded as failed with no success 
     const result = await service(upstream).run('demo', 'manual', 'latest');
     assert.equal(result.run?.status, 'failed');
     assert.equal(result.run?.api_requests, 1);
-    assert.equal((await store.status('demo')).state?.last_successful_at, null);
+    assert.equal((await store.status('demo')).state?.last_success_at, null);
 }));
 
 test('background acceptance precedes completion and a later failure remains visible', () => fixture(async (_pg, store, service) => {
@@ -90,7 +91,7 @@ test('background acceptance precedes completion and a later failure remains visi
         const status = await store.status('demo');
         if (!status.running) {
             assert.equal(status.history[0].status, 'partial');
-            assert.equal(status.state?.last_successful_at, null);
+            assert.equal(status.state?.last_success_at, null);
             return;
         }
         await new Promise(resolve => setTimeout(resolve, 10));
@@ -100,43 +101,43 @@ test('background acceptance precedes completion and a later failure remains visi
 
 test('an empty response for a channel that reports posts cannot count as a completed scan', () => fixture(async (_pg, store, service) => {
     const upstream = provider();
-    upstream.posts = async () => ({ videos: [], nextCursor: null });
+    upstream.posts = async () => ({ posts: [], nextCursor: null });
     const result = await service(upstream).run('demo', 'manual', 'latest');
     assert.equal(result.run?.status, 'partial');
     assert.equal(result.run?.error_code, 'EMPTY_VIDEO_RESPONSE');
-    assert.equal((await store.status('demo')).state?.last_sweep_completed_at, null);
+    assert.equal((await store.status('demo')).state?.last_full_scan_at, null);
 }));
 
 test('metadata, snapshot and progress commit together or all roll back', () => fixture(async (pg, _store, service) => {
     const upstream = provider();
-    upstream.posts = async () => ({ videos: [video('overflow', 2147483648)], nextCursor: null });
+    upstream.posts = async () => ({ posts: [video('broken', UNSTORABLE)], nextCursor: null });
     const result = await service(upstream).run('demo', 'manual', 'latest');
     assert.equal(result.run?.status, 'partial');
     assert.equal(result.run?.videos_processed, 0);
-    assert.equal((await pg.query('SELECT * FROM videos')).rows.length, 0);
-    assert.equal((await pg.query('SELECT * FROM video_stats')).rows.length, 0);
+    assert.equal((await pg.query('SELECT * FROM social.posts')).rows.length, 0);
+    assert.equal((await pg.query('SELECT * FROM social.post_snapshots')).rows.length, 0);
 }));
 
 test('bounded rotation resumes the saved cursor and successful daily runs are deduplicated', () => fixture(async (_pg, store, service) => {
     const calls: string[] = [];
-    const upstream: TikTokProvider = {
+    const upstream: Collector = {
         profile: async () => profile(4),
         posts: async (_username, cursor) => {
             calls.push(cursor);
             const index = cursor === '0' ? 0 : Number(cursor.slice(1));
-            return { videos: [video(String(index))], nextCursor: index < 3 ? `c${index + 1}` : null };
+            return { posts: [video(String(index))], nextCursor: index < 3 ? `c${index + 1}` : null };
         },
     };
     const worker = service(upstream);
     assert.equal((await worker.run('demo', 'scheduler', 'rotating')).run?.videos_processed, 2);
-    assert.equal((await store.status('demo')).state?.older_cursor, 'c2');
+    assert.equal((await store.status('demo')).state?.cursor, 'c2');
     assert.equal((await worker.run('demo', 'cron', 'rotating')).skipped, true);
     assert.deepEqual(calls, ['0', 'c1']);
     await worker.run('demo', 'backfill', 'backfill');
-    assert.equal((await store.status('demo')).state?.older_cursor, 'c3');
+    assert.equal((await store.status('demo')).state?.cursor, 'c3');
     const completed = await worker.run('demo', 'backfill', 'backfill');
     assert.equal(completed.run?.sweep_completed, true);
-    assert.ok((await store.status('demo')).state?.last_sweep_completed_at);
+    assert.ok((await store.status('demo')).state?.last_full_scan_at);
     assert.deepEqual(calls, ['0', 'c1', '0', 'c2', '0', 'c3']);
     // Explicit backfill can start another bounded sweep without waiting for the scheduled cooldown.
     await worker.run('demo', 'backfill', 'backfill');
@@ -145,42 +146,42 @@ test('bounded rotation resumes the saved cursor and successful daily runs are de
 
 test('a failed page does not advance its cursor and retries can finish it', () => fixture(async (_pg, store, service) => {
     let broken = true;
-    const upstream: TikTokProvider = {
+    const upstream: Collector = {
         profile: async () => profile(3),
         posts: async (_username, cursor) => cursor === '0'
-            ? { videos: [video('one')], nextCursor: 'older' }
-            : { videos: [video('two'), video('three', broken ? 2147483648 : 200)], nextCursor: null },
+            ? { posts: [video('one')], nextCursor: 'older' }
+            : { posts: [video('two'), video('three', broken ? UNSTORABLE : 200)], nextCursor: null },
     };
     const first = await service(upstream).run('demo', 'scheduler', 'rotating');
     assert.equal(first.run?.status, 'partial');
     assert.equal(first.run?.videos_processed, 2);
-    assert.equal((await store.status('demo')).state?.older_cursor, 'older');
+    assert.equal((await store.status('demo')).state?.cursor, 'older');
     broken = false;
     assert.equal((await service(upstream).run('demo', 'scheduler', 'rotating')).run?.status, 'succeeded');
-    assert.equal((await store.status('demo')).state?.older_cursor, null);
+    assert.equal((await store.status('demo')).state?.cursor, null);
 }));
 
 test('expired work is visible as interrupted and cannot write after a new worker takes over', () => fixture(async (pg, store) => {
     const old = (await store.acquire('demo', 'manual', 'latest'))!;
-    await pg.exec(`UPDATE channel_sync_state SET lease_expires_at=NOW()-INTERVAL '1 minute'`);
+    await pg.exec(`UPDATE social.sync_state SET lease_expires_at=NOW()-INTERVAL '1 minute'`);
     const expired = await store.status('demo');
     assert.equal(expired.running, false);
     assert.equal(expired.history[0].error_code, 'INTERRUPTED');
     const replacement = (await store.acquire('demo', 'manual', 'latest'))!;
-    await assert.rejects(store.saveProfile('demo', old.id, profile()), LeaseLostError);
-    await store.saveProfile('demo', replacement.id, profile());
-    assert.equal((await pg.query('SELECT * FROM channels')).rows.length, 1);
-    const oldRow = await pg.query<{ status: string; error_code: string }>('SELECT status,error_code FROM sync_runs WHERE id=$1', [old.id]);
+    await assert.rejects(store.saveProfile(old.accountId, old.id, profile()), LeaseLostError);
+    await store.saveProfile(replacement.accountId, replacement.id, profile());
+    assert.equal((await pg.query('SELECT * FROM social.accounts')).rows.length, 1);
+    const oldRow = await pg.query<{ status: string; error_code: string }>('SELECT status,error_code FROM social.sync_runs WHERE id=$1', [old.id]);
     assert.deepEqual(oldRow.rows[0], { status: 'failed', error_code: 'INTERRUPTED' });
 }));
 
 test('duplicate pagination terminates with a partial result and a restart cursor', () => fixture(async (_pg, store, service) => {
-    const upstream: TikTokProvider = { profile: async () => profile(3), posts: async () => ({ videos: [video('one')], nextCursor: 'repeat' }) };
+    const upstream: Collector = { profile: async () => profile(3), posts: async () => ({ posts: [video('one')], nextCursor: 'repeat' }) };
     const result = await service(upstream).run('demo', 'scheduler', 'rotating');
     assert.equal(result.run?.status, 'partial');
     assert.equal(result.run?.error_code, 'INVALID_PAGINATION');
     assert.equal(result.run?.api_requests, 3);
-    assert.equal((await store.status('demo')).state?.older_cursor, 'repeat');
+    assert.equal((await store.status('demo')).state?.cursor, 'repeat');
 }));
 
 test('configuration rejects unsafe budgets and usernames are normalized', () => {
@@ -205,19 +206,20 @@ test('TikWM pages accept appended pinned clips without accepting oversized regul
     const videos = Array.from({ length: 33 }, (_, id) => makeVideo(id, id >= 30));
     const client = { get: async () => ({ data: { code: 0, data: { videos, hasMore: true, cursor: 'next' } } }) } as ConstructorParameters<typeof TikwmProvider>[0];
     const parsed = await new TikwmProvider(client).posts('demo', '0');
-    assert.equal(parsed.videos.length, 33);
+    assert.equal(parsed.posts.length, 33);
     assert.equal(parsed.nextCursor, 'next');
     videos[30].is_top = 0;
     await assert.rejects(new TikwmProvider(client).posts('demo', '0'), (error: unknown) => error instanceof SyncError && error.code === 'INVALID_UPSTREAM_DATA');
 });
 
-test('the scheduler continues other channels after one channel fails', async () => {
+test('the scheduler continues other accounts after one fails and skips platforms without a collector', async () => {
     const visited: string[] = [];
-    await syncAllChannels({ run: async username => {
-        visited.push(String(username));
-        if (username === 'broken') throw new Error('failed');
+    await syncAllAccounts({ tiktok: { run: async handle => {
+        visited.push(String(handle));
+        if (handle === 'broken') throw new Error('failed');
         return { skipped: true, run: null, profile: null };
-    } }, (async () => ({ rows: [{ username: 'broken' }, { username: 'working' }] })) as Parameters<typeof syncAllChannels>[1]);
+    } } }, (async () => ({ rows: [{ platform: 'tiktok', handle: 'broken' }, { platform: 'instagram', handle: 'later' },
+        { platform: 'tiktok', handle: 'working' }] })) as Parameters<typeof syncAllAccounts>[1]);
     assert.deepEqual(visited, ['broken', 'working']);
 });
 
@@ -225,10 +227,10 @@ test('scheduler modes disable duplicate scheduling and internal jobs use Thai wa
     const emptyQuery = (async () => ({ rows: [] })) as Parameters<typeof startCronJobs>[1];
     for (const schedulerMode of ['external', 'off'] as const) {
         const worker = new SyncService(store, provider(), { ...config, schedulerMode });
-        assert.equal(startCronJobs(worker, emptyQuery), null);
+        assert.equal(startCronJobs({ tiktok: worker, config: worker.config }, emptyQuery), null);
     }
     const worker = new SyncService(store, provider(), config);
-    const task = startCronJobs(worker, emptyQuery)!;
+    const task = startCronJobs({ tiktok: worker, config: worker.config }, emptyQuery)!;
     try {
         const next = task.getNextRun();
         assert.ok(next);
@@ -238,5 +240,5 @@ test('scheduler modes disable duplicate scheduling and internal jobs use Thai wa
 
 test('startup refuses a database without the sync migration', async () => {
     await assert.rejects(checkSyncSchema((async () => ({ rows: [{ runs: null, state: null }] })) as Parameters<typeof checkSyncSchema>[0]), /Sync schema missing/);
-    await checkSyncSchema((async () => ({ rows: [{ runs: 'sync_runs', state: 'channel_sync_state', rates: 'api_rate_limits' }] })) as Parameters<typeof checkSyncSchema>[0]);
+    await checkSyncSchema((async () => ({ rows: [{ runs: 'social.sync_runs', state: 'social.sync_state', rates: 'api_rate_limits' }] })) as Parameters<typeof checkSyncSchema>[0]);
 });

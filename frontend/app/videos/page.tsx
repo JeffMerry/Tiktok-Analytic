@@ -5,7 +5,7 @@ import { Sidebar } from "@/components/sidebar";
 import { Topbar } from "@/components/topbar";
 import { TopVideosCard, TopVideoItem } from "@/components/stats/top-videos-card";
 import { LoadError } from "@/components/load-error";
-import { videoPageData, type VideoItem } from "@/src/services/api";
+import type { VideoItem } from "@/src/services/api";
 import { API_BASE_URL } from "@/lib/config";
 import { type Metric, formatMetric, metricInteger, formatCompactMetric, percentMetric, imageSource } from "@/lib/metrics";
 
@@ -73,7 +73,7 @@ export default function VideosPage() {
         { signal: controller.signal },
       );
       if (!response.ok) throw new Error("Video page unavailable");
-      const result = videoPageData(await response.json());
+      const result: { data: VideoItem[]; pagination?: { total: Metric; page: number; totalPages: Metric } } = await response.json();
       if (!Array.isArray(result.data)) throw new Error("Invalid video response");
       if (controller.signal.aborted) return;
 

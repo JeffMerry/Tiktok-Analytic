@@ -1,3 +1,7 @@
+-- Original TikTok tables (public schema). Since 2026-12-21 the application reads and writes the
+-- social schema instead: supabase/migrations/20261221000000_social_schema.sql. These tables stay
+-- as a read-only fallback until a later cleanup migration drops them.
+
 -- 1. ตารางเก็บข้อมูลช่อง TikTok
 CREATE TABLE IF NOT EXISTS channels (
     id SERIAL PRIMARY KEY,

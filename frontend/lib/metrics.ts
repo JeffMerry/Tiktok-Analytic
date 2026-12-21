@@ -1,4 +1,3 @@
-import { IS_STAGING_V2 } from './config';
 
 export type Metric = number | string | null;
 const integerPattern = /^-?\d+$/;
@@ -50,5 +49,5 @@ export function metricSign(value: Metric | undefined): number {
   return !match || !/[1-9]/.test(match[2] + (match[3] ?? '')) ? 0 : match[1] ? -1 : 1;
 }
 export function imageSource(url: string | null | undefined): string {
-  return !url ? '' : IS_STAGING_V2 ? `/api/staging/analytics/proxy-image?url=${encodeURIComponent(url)}` : url;
+  return url ?? '';
 }

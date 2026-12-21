@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { getGrowth } from '../src/services/growth';
 import db from '../src/config/db';
+import { createDatabase } from './helpers/legacyFixture';
 
 const migration = readFileSync(resolve(__dirname, '../supabase/migrations/20261213000000_align_snapshot_schema.sql'), 'utf8')
     + '\n' + readFileSync(resolve(__dirname, '../supabase/migrations/20261213010000_sync_tracking.sql'), 'utf8')
@@ -60,9 +61,9 @@ test('legacy upgrade preserves channels, daily history, video counters and priva
 });
 
 test('growth SQL selects recent calendar days and carries only observations already available on each date', async () => {
-    const pg = new PGlite();
+    const { pg } = await createDatabase();
     try {
-        await pg.exec(schema);
+        // History is written in the original TikTok tables and read after the social import.
         await pg.exec(`
             INSERT INTO channels(id,username) VALUES(1,'fixture');
             INSERT INTO channel_daily_stats(channel_id,followers,total_likes,video_count,record_date)
@@ -75,6 +76,7 @@ test('growth SQL selects recent calendar days and carries only observations alre
                 FROM (VALUES (1,100,10,INTERVAL '12 hours'), (1,150,1,INTERVAL '12 hours'),
                     (1,160,0,INTERVAL '10 hours'),(1,170,0,INTERVAL '11 hours'),
                     (2,200,2,INTERVAL '12 hours'),(2,220,0,INTERVAL '12 hours')) fixture(id,views,offset_days,elapsed);
+            SELECT social.import_legacy_tiktok();
         `);
         const query = (async (sql: string, params?: unknown[]) => pg.query(sql, params)) as typeof db.query;
         for (const days of [7, 30, 90]) {
@@ -90,7 +92,7 @@ test('growth SQL selects recent calendar days and carries only observations alre
         assert.equal(twoDays.summary.views.diff, 40);
         assert.equal(twoDays.summary.views.current, 390);
         // A missed channel snapshot is omitted instead of being filled with invented measurements.
-        await pg.exec(`DELETE FROM channel_daily_stats WHERE record_date=(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Bangkok')::date-1`);
+        await pg.exec(`DELETE FROM social.account_snapshots WHERE date=(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Bangkok')::date-1`);
         const missing = await getGrowth(1, 7, query);
         assert.equal(missing.coverage.observedDays, 6);
         assert.equal(missing.summary.followers.diff, 6);

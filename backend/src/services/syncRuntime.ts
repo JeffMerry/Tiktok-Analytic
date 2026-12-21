@@ -1,9 +1,57 @@
-import { getDataRuntime } from '../ops/dataRuntime';
-import { readSyncConfig } from './syncConfig';
-import type { SyncService } from './syncService';
-/** The HTTP readers and sync facade share one verified runtime and pinned stage connection. */
-export const syncService={config:readSyncConfig(),
-  run:async(...args:Parameters<SyncService['run']>)=>(await getDataRuntime()).sync.run(...args),
-  start:async(...args:Parameters<SyncService['start']>)=>(await getDataRuntime()).sync.start(...args),
-  status:async(...args:Parameters<SyncService['status']>)=>(await getDataRuntime()).sync.status(...args),
+import db, { type DatabaseQuery } from '../config/db';
+import { DatabaseCooldown } from './cooldown';
+import { TikwmProvider } from '../collectors/tiktok';
+import { TikTokPublicCollector } from '../collectors/tiktokPublic';
+import { YouTubeCollector } from '../collectors/youtube';
+import { readSyncConfig, type SyncConfig } from './syncConfig';
+import { SyncService } from './syncService';
+import { SyncStore } from './syncStore';
+import type { Platform } from './syncTypes';
+
+const config = readSyncConfig();
+
+/**
+ * YouTube quota is about 2 units per 50 clips, so every daily run re-reads the whole channel
+ * (up to 3000 clips) instead of rotating through older pages like TikTok.
+ */
+export function youtubeConfig(base: SyncConfig): SyncConfig {
+    return { ...base, olderPages: 60, backfillPages: 60, delayMs: 0, olderRefreshHours: 1 };
+}
+
+/**
+ * TIKTOK_COLLECTOR=rapidapi (default): exact counters from TikWM on RapidAPI, limited by the plan's quota.
+ * TIKTOK_COLLECTOR=public: creator embed + yt-dlp, no RapidAPI; views, likes and followers are rounded.
+ */
+export function tiktokCollector(env: NodeJS.ProcessEnv = process.env, query?: DatabaseQuery) {
+    const choice = env.TIKTOK_COLLECTOR || 'rapidapi';
+    if (choice === 'public') return new TikTokPublicCollector(undefined, undefined, query ? new DatabaseCooldown(query, 'tiktok_public') : undefined);
+    if (choice === 'rapidapi') return new TikwmProvider();
+    throw new Error('Invalid TIKTOK_COLLECTOR');
+}
+
+/**
+ * Public TikTok: the newest clips every day, the whole profile at most once per TIKTOK_PUBLIC_FULL_SCAN_HOURS
+ * (default weekly). It also spaces calls randomly, lists clips on a manual refresh at most every 6 hours,
+ * and starts the daily run at a random minute within SYNC_START_JITTER_MINUTES (default 60).
+ */
+export function tiktokPublicConfig(base: SyncConfig, env: NodeJS.ProcessEnv = process.env): SyncConfig {
+    const hours = env.TIKTOK_PUBLIC_FULL_SCAN_HOURS === undefined ? 168 : Number(env.TIKTOK_PUBLIC_FULL_SCAN_HOURS);
+    if (!Number.isInteger(hours) || hours < 24 || hours > 720) throw new Error('Invalid TIKTOK_PUBLIC_FULL_SCAN_HOURS');
+    return { ...base, olderPages: 1, backfillPages: 1, olderRefreshHours: hours,
+        // 3–10 s between the profile page and the clip listing; yt-dlp spaces its own page requests.
+        delayMs: 3000, delayJitterMs: 7000,
+        manualPostsEveryHours: 6,
+        startJitterMinutes: env.SYNC_START_JITTER_MINUTES === undefined ? 60 : base.startJitterMinutes };
+}
+
+/** One SyncService per platform that has a collector. Instagram and Facebook are added here later. */
+export const syncServices: Partial<Record<Platform, SyncService>> = {
+    tiktok: new SyncService(new SyncStore(db, 'tiktok'), tiktokCollector(process.env, db.query),
+        process.env.TIKTOK_COLLECTOR === 'public' ? tiktokPublicConfig(config) : config),
+    ...(process.env.YOUTUBE_API_KEY
+        ? { youtube: new SyncService(new SyncStore(db, 'youtube'), new YouTubeCollector(process.env.YOUTUBE_API_KEY), youtubeConfig(config)) }
+        : {}),
 };
+
+/** The TikTok service behind the original /api/track and /api/sync routes. */
+export const syncService = syncServices.tiktok!;

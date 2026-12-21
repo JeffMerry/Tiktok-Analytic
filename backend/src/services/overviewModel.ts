@@ -96,28 +96,28 @@ export function buildOverview(history: ChannelDay[], videos: OverviewVideo[], da
 
 export async function getOverview(username: string, days: number, query: DatabaseQuery, now = new Date()) {
     const today = reportingDate(now);
-    const profileResult = await query(`SELECT c.*, d.followers, d.total_likes, d.video_count, d.record_date::text, d.fetched_at
-        FROM channels c LEFT JOIN LATERAL (SELECT * FROM channel_daily_stats WHERE channel_id=c.id
-        ORDER BY record_date DESC LIMIT 1) d ON true WHERE c.username=$1`, [username]);
+    const profileResult = await query(`SELECT c.id, c.handle AS username, c.display_name, c.avatar_url, c.is_verified,
+        d.followers, d.likes AS total_likes, d.posts_count AS video_count, d.date::text AS record_date, d.fetched_at
+        FROM social.accounts c LEFT JOIN LATERAL (SELECT * FROM social.account_snapshots WHERE account_id=c.id
+        ORDER BY date DESC LIMIT 1) d ON true WHERE c.platform='tiktok' AND c.handle=$1`, [username]);
     const profile = profileResult.rows[0];
     if (!profile) return null;
     const dates = [shiftDate(today, -days * 2 - 1), shiftDate(today, -days - 1), shiftDate(today, -1)];
-    const historyResult = await query<ChannelDay>(`SELECT record_date::text, followers, total_likes, video_count
-        FROM channel_daily_stats WHERE channel_id=$1 AND record_date BETWEEN $2::date AND $3::date ORDER BY record_date`, [profile.id, dates[0], dates[2]]);
-    const videosResult = await query(`SELECT v.id,v.video_id,v.caption,v.cover_url,v.duration,v.posted_at,
-        (v.posted_at AT TIME ZONE 'Asia/Bangkok')::date::text AS posted_date,
+    const historyResult = await query<ChannelDay>(`SELECT date::text AS record_date, followers, likes AS total_likes, posts_count AS video_count
+        FROM social.account_snapshots WHERE account_id=$1 AND date BETWEEN $2::date AND $3::date ORDER BY date`, [profile.id, dates[0], dates[2]]);
+    // Snapshots taken before a post was published are ignored.
+    const videosResult = await query(`SELECT v.id,v.platform_post_id AS video_id,v.caption,v.thumbnail_url AS cover_url,v.duration_sec AS duration,
+        v.published_at AS posted_at, (v.published_at AT TIME ZONE 'Asia/Bangkok')::date::text AS posted_date,
         row_to_json(latest) AS latest, snapshots.values AS snapshots
-        FROM videos v
-        LEFT JOIN LATERAL (SELECT views,likes,comments,shares,fetched_at FROM video_stats
-            WHERE video_id=v.id AND (v.posted_at IS NULL OR fetched_at >= v.posted_at)
-            ORDER BY fetched_at DESC,id DESC LIMIT 1) latest ON true
-        LEFT JOIN LATERAL (SELECT jsonb_object_agg(d.day::text,to_jsonb(s)) FILTER (WHERE s.id IS NOT NULL) AS values
+        FROM social.posts v
+        LEFT JOIN LATERAL (SELECT views,likes,comments,shares,fetched_at FROM social.post_snapshots
+            WHERE post_id=v.id AND (v.published_at IS NULL OR fetched_at >= v.published_at)
+            ORDER BY fetched_at DESC LIMIT 1) latest ON true
+        LEFT JOIN LATERAL (SELECT jsonb_object_agg(s.date::text,jsonb_build_object('views',s.views,'likes',s.likes,'comments',s.comments,'shares',s.shares))
+            FILTER (WHERE s.post_id IS NOT NULL) AS values
             FROM unnest($2::date[]) AS d(day)
-            LEFT JOIN LATERAL (SELECT id,views,likes,comments,shares FROM video_stats
-                WHERE video_id=v.id AND fetched_at >= (d.day::timestamp AT TIME ZONE 'Asia/Bangkok')
-                AND fetched_at < ((d.day+1)::timestamp AT TIME ZONE 'Asia/Bangkok')
-                AND fetched_at >= v.posted_at ORDER BY fetched_at DESC,id DESC LIMIT 1) s ON true
-        ) snapshots ON true WHERE v.channel_id=$1`, [profile.id, dates]);
+            LEFT JOIN social.post_snapshots s ON s.post_id=v.id AND s.date=d.day AND s.fetched_at >= v.published_at
+        ) snapshots ON true WHERE v.account_id=$1`, [profile.id, dates]);
     const videos = videosResult.rows as OverviewVideo[];
     const overview = buildOverview(historyResult.rows, videos, days, today);
     return {

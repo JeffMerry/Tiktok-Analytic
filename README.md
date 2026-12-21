@@ -1,5 +1,48 @@
 # TikTok Analytic
 
+แดชบอร์ดสถิติช่อง `@jjayallday` บน TikTok และ YouTube
+
+## ภาพรวมระบบ (อ่านส่วนนี้ก่อน)
+
+ทุกแพลตฟอร์มใช้ sync engine และตารางชุดเดียวกัน (schema `social`)
+
+**TikTok**
+1. `backend/` (Express + PostgreSQL บน Supabase) ดึงข้อมูลจาก TikWM ผ่าน RapidAPI ทุกวันเวลา 00:05 น. (เวลาไทย) หรือเมื่อผู้ดูแลกดอัปเดต
+   - `collectors/tiktok.ts` เรียก API (แพลตฟอร์มอื่นจะเพิ่มเป็นไฟล์ใน `collectors/` ตาม `Collector` ใน `services/syncTypes.ts`)
+   - `services/syncService.ts` ลำดับขั้นตอนการ sync
+   - `services/syncStore.ts` เขียนลง schema `social` (ตาราง `accounts`, `account_snapshots`, `posts`, `post_snapshots`, `sync_state`, `sync_runs`)
+   - เก็บ snapshot วันละ 1 แถวต่อบัญชีและต่อโพสต์ ถ้า sync ซ้ำในวันเดียวกัน (เวลาไทย) แถวของวันนั้นจะถูกแทนที่
+   - เลือกแหล่งข้อมูลด้วย `TIKTOK_COLLECTOR`:
+     - `rapidapi` (ค่าเริ่มต้น): TikWM ผ่าน RapidAPI ตัวเลขตรง แต่ใช้ quota ของแผน (แผนฟรี 300 request/เดือน)
+     - `public`: `collectors/tiktokPublic.ts` ไม่ใช้ RapidAPI ดึงผู้ติดตามและไลก์รวมจากหน้า creator embed ของ TikTok (`/embed/@ช่อง`) และดึงคลิปด้วย yt-dlp
+       - วิว ไลก์ ผู้ติดตาม และไลก์รวม ถูกปัดเศษแบบหน้าเว็บ TikTok (เช่น 342.1K) และบันทึกไว้ใน `extra.rounded` ส่วนคอมเมนต์ แชร์ บันทึก ตรง
+       - ไม่มีจำนวนคลิปของช่อง (`posts_count` เป็น `null`)
+       - ทุกวันดึง 90 คลิปล่าสุด และดึงทั้งช่องทุก `TIKTOK_PUBLIC_FULL_SCAN_HOURS` ชั่วโมง (ค่าเริ่มต้น 168 = สัปดาห์ละครั้ง) ถ้าการดึงทั้งช่องโดน 429 จะลองใหม่วันถัดไป
+       - ต้องติดตั้ง yt-dlp บนเซิร์ฟเวอร์ (หรือตั้ง `YTDLP_PATH`) และควรอัปเดตทุกวันด้วย `yt-dlp -U`
+       - ไม่มีการหลบระบบกันบอตของ TikTok แต่มีกลไกลดโอกาสโดนจำกัดความถี่ 4 อย่าง:
+         1. โดน 429 แล้วพักทั้งระบบ 6 ชม. ถ้าโดนซ้ำติดกันพัก 12 และ 24 ชม. (ตาราง `social.upstream_cooldowns`) ระหว่างพักไม่ส่ง request ไป TikTok เลย แม้รีสตาร์ทหรือกดอัปเดต
+         2. ปุ่มอัปเดตเองดึงรายการคลิปได้ไม่เกินทุก 6 ชม. ระหว่างนั้นอัปเดตแค่โปรไฟล์
+         3. เว้นระยะแบบสุ่ม: 3–10 วินาทีระหว่างหน้าโปรไฟล์กับรายการคลิป และ 4–8 วินาทีระหว่างหน้าของ yt-dlp (สุ่มใหม่ทุกครั้งที่ดึง)
+         4. รอบประจำวันเริ่มช้ากว่าเวลาที่ตั้งแบบสุ่ม 0–`SYNC_START_JITTER_MINUTES` นาที (ค่าเริ่มต้น 60 ในโหมดนี้)
+       - การดึงข้อมูลจากหน้าเว็บขัดกับข้อตกลงการใช้งานของ TikTok ให้ใช้โดยรับความเสี่ยงนี้
+2. `routes/analytics.ts`, `services/overviewModel.ts`, `services/growth.ts` คำนวณรายงานจากตารางเหล่านั้น
+   - ตารางเดิม (`channels`, `channel_daily_stats`, `videos`, `video_stats`) ยังอยู่ในฐานข้อมูลแต่แอปไม่อ่านหรือเขียนแล้ว
+3. `frontend/` (Next.js) เรียก API นี้ผ่าน `NEXT_PUBLIC_API_URL`
+
+**YouTube**
+1. `collectors/youtube.ts` ดึงข้อมูลจาก YouTube Data API v3 ผ่าน sync engine เดียวกับ TikTok
+   - เปิดเมื่อตั้ง `YOUTUBE_API_KEY` ใน backend ถ้าไม่ตั้ง YouTube จะไม่ sync
+   - sync อัตโนมัติวันละครั้ง และอ่านคลิปทุกคลิปของช่องในรอบเดียว (ใช้ quota ประมาณ 2 หน่วยต่อ 50 คลิป จาก 10,000 หน่วยต่อวัน)
+   - เก็บข้อมูลไว้ 29 วันตามนโยบาย YouTube API: `social.purge_expired()` ลบข้อมูลที่เก่ากว่านั้นหลัง sync ทุกวัน และ API ไม่ส่งข้อมูลที่หมดอายุแม้ยังไม่ถูกลบ
+   - YouTube ไม่มีจำนวนแชร์และบันทึก จึงเป็น `null`
+2. `routes/social.ts` ให้ข้อมูลทุกแพลตฟอร์ม:
+   - `GET /api/social/:platform/:handle` สรุปบัญชีและประวัติรายวัน
+   - `GET /api/social/:platform/:handle/posts?page=&sortBy=published_at|views|likes|comments&order=` รายการคลิปพร้อมสถิติล่าสุด
+   - `POST /api/track/:platform/:handle` (ต้องใช้ `SYNC_API_TOKEN`) สั่งอัปเดตทันที และ `GET /api/sync/:platform/:handle` ดูสถานะ
+3. `frontend/components/youtube-data-dashboard.tsx` อ่าน API นี้ แท็บ YouTube แสดงเมื่อตั้ง `YOUTUBE_HANDLE` (เช่น `jjayallday`) ใน frontend
+
+ไฟล์ migration ใน `backend/supabase/migrations` ห้ามแก้หรือลบ เพราะ production ตรวจ checksum ของทุกไฟล์
+
 A Next.js dashboard backed by Express and PostgreSQL (Supabase). The current UI follows `@jjayallday`. Profile and video measurements come from TikWM via RapidAPI.
 
 ## Local setup
@@ -36,6 +79,33 @@ To initialize or refresh a channel, call `POST /api/track/:username` with `Autho
 ## Database upgrades and recovery
 
 `backend/schema.sql` is the reference for a fresh current database. The immutable original Supabase migration describes the legacy schema; `20261213000000_align_snapshot_schema.sql` upgrades it and initializes an empty database. `20261213010000_sync_tracking.sql` adds durable sync state and run history. Apply both before starting this version; startup and deployment preflight refuse to proceed when the sync tables are missing.
+
+### 2026-12-21: schema `social` (ระยะ 1 ของ `docs/multiplatform-plan.md`)
+
+`20261221000000_social_schema.sql` สร้าง schema `social` แล้วเรียก `social.import_legacy_tiktok()` เพื่อคัดลอกข้อมูล TikTok จากตารางเดิม ตารางเดิมไม่ถูกแก้ไข ฟังก์ชันนี้รันซ้ำได้ และจะเพิ่มเฉพาะแถวที่ยังไม่มี
+
+- `video_stats` เก็บเฉพาะแถวล่าสุดของแต่ละวัน (เวลาไทย) ซึ่งเป็นแถวเดียวที่รายงานเคยใช้
+- `tests/report-parity.test.ts` ยืนยันว่ารายงานทุก endpoint ที่ 1/2/7/30/90/190 วันจากข้อมูลที่ย้ายแล้ว ตรงกับผลจากโค้ดเดิม (`tests/fixtures/report-golden.json`)
+
+### 2026-12-22: YouTube ย้ายเข้า `social` (ระยะ 2)
+
+`20261222000000_youtube_in_social.sql` เพิ่ม `posts.last_seen_at`, `social.purge_expired()` และคัดลอกข้อมูล YouTube ที่ยังไม่หมดอายุจาก `analytics_v2` ด้วย `social.import_analytics_v2_youtube()` (รันซ้ำได้)
+
+ลำดับ deploy ระยะ 2 (ต่อจากระยะ 1):
+
+1. `npm --prefix backend run migrate`
+2. ตั้ง `YOUTUBE_API_KEY` ใน env ของ backend (PM2) แล้ว deploy backend
+3. ปิด cron ของ `youtube-production-daily.cjs` บนเซิร์ฟเวอร์ แล้วรัน `SELECT social.import_analytics_v2_youtube();` อีกครั้งเพื่อเก็บข้อมูลรอบสุดท้ายของสคริปต์
+4. ตั้ง `YOUTUBE_HANDLE=jjayallday` ใน Vercel แล้วลบ `YOUTUBE_PRODUCTION_ENABLED`, `YOUTUBE_PRODUCTION_READER_URL`, `YOUTUBE_PRODUCTION_READER_CA` แล้ว deploy frontend
+5. role `youtube_snapshot_production` และ view `youtube_data_preview` ยังอยู่ จะลบในระยะ 5
+
+ลำดับ deploy ระยะ 1:
+
+1. backup ฐานข้อมูล
+2. `npm --prefix backend run migrate` (สร้าง `social` และคัดลอกข้อมูล)
+3. deploy โค้ดใหม่ ถ้ายังไม่ได้ migrate โค้ดใหม่จะไม่ยอมเริ่มทำงาน
+4. `npm --prefix backend run import:tiktok-legacy` เพื่อเก็บข้อมูลที่ process เดิมเขียนระหว่างข้อ 2 และ 3
+5. เก็บตารางเดิมไว้อย่างน้อย 30 วัน ถ้าต้องย้อนกลับ ให้ deploy release ก่อนหน้า ซึ่งยังอ่านตารางเดิมได้ แต่ข้อมูลที่ sync หลังข้อ 3 จะอยู่ใน `social` เท่านั้น
 
 `npm --prefix backend run migrate` applies the upgrade using a single transaction, an advisory lock and a checksum ledger (`app_schema_migrations`). A failed migration rolls back. It preserves legacy tables and counters, copies daily history without overwriting existing current rows, and records imported video counters at migration time. It never assigns those counters to the video's original posting date.
 
@@ -92,7 +162,7 @@ The dashboard remains readable without an administration token. Starting a manua
 
 Rate limits are stored in PostgreSQL (`api_rate_limits`) so restarting the server or running several PM2 instances does not reset them. The defaults are 6 manual sync requests/hour, 2 backfill requests/hour and 4 external cron requests/hour per credential across client IPs, plus 30 authorization attempts/minute per IP. Status polling allows 120 requests/minute per IP; analytics reads allow 180/minute. A 429 response includes `Retry-After`; a failed rate-limit check fails closed with 503. Stored identities are hashed and expired counters are removed in bounded batches.
 
-Image proxy requests must match a cover/avatar URL already stored by the application. Only HTTPS URLs under the configured CDN domain allowlist are accepted, with no userinfo or nonstandard ports. DNS answers must all be public unicast addresses, and the HTTPS connection is pinned to those validated answers. Every redirect is revalidated (at most three), environment proxies are disabled, requests share a 12-second deadline and decoded bodies are limited to 8 MiB. Only JPEG/PNG/WebP/GIF/AVIF content types are served, with `nosniff` and a restrictive CSP. SVG/HTML are rejected. Expired images can be refreshed through a fixed TikWM metadata endpoint; new URLs go through the same checks before storage. The proxy has per-IP and global limits.
+Image proxy requests must match a cover/avatar URL already stored by the application. Only HTTPS URLs under the configured CDN domain allowlist are accepted, with no userinfo or nonstandard ports. DNS answers must all be public unicast addresses, and the HTTPS connection is pinned to those validated answers. Every redirect is revalidated (at most three), environment proxies are disabled, requests share a 12-second deadline and decoded bodies are limited to 8 MiB. Only JPEG/PNG/WebP/GIF/AVIF content types are served, with `nosniff` and a restrictive CSP. SVG/HTML are rejected. TikTok signs image links for about two days. An expired link returns 404 with `no-store`; the proxy makes no other call, and the next sync that returns the clip or profile stores a new link (newest clips daily, the rest on the older-clip scan). The dashboard itself loads CDN links directly and shows a placeholder when one has expired. The proxy has per-IP and global limits.
 
 ## Automatic sync and progress
 
@@ -114,31 +184,6 @@ The next older-page cursor is saved only after its entire page commits. An incom
 
 The dashboard reads successful completion time from the backend, displays partial/failed work, and polls active jobs every three seconds (otherwise every thirty seconds). Completion refreshes the charts. Its success indicator is never based on the time the page was opened.
 
-## Local staging backup and real-provider verification
-
-`npm --prefix backend run staging -- <action>` provides an isolated Windows PostgreSQL workflow. It uses installed PostgreSQL tools at `C:/Program Files/PostgreSQL/18/bin` (override `POSTGRES_BIN` if needed). Backups, local database files, credentials, diagnostic responses and JSON reports stay under `.local/`, which is ignored by Git. Do not commit or publish these artifacts.
-
-Actions run in order:
-
-```powershell
-npm --prefix backend run staging -- backup
-npm --prefix backend run staging -- prepare
-npm --prefix backend run staging -- migrate
-npm --prefix backend run staging -- sync
-npm --prefix backend run staging -- verify
-npm --prefix backend run staging -- stop
-```
-
-`backup` connects to the configured source using `default_transaction_read_only=on`. It exports a consistent PostgreSQL snapshot and saves a custom-format `pg_dump` of **public application schema/data/sequences only**. Supabase auth, storage, managed schemas and server roles are outside this backup's scope. The manifest contains a SHA-256 of the archive, table counts and sorted full-table fingerprints from the same snapshot.
-
-`prepare` initializes a separate password-protected cluster under `.local/staging-postgres/data`, listening only on `127.0.0.1:55432`, then restores into a uniquely named new database. It verifies both row counts and fingerprints against the source snapshot. It refuses to overwrite an existing restored database. `migrate` uses the same transaction/checksum/advisory-lock runner as production and verifies that original application table contents are preserved. Replaying migration produces a separate replay report without changing existing data.
-
-`sync` makes **real RapidAPI requests**, writes only to the isolated local database, and keeps scheduling off. It tests `jjayallday` with one older page per run and, on success, one continuation run: at most six requests per invocation. Failed attempts and diagnostics also consume quota. The report captures attempted requests and numeric `x-ratelimit-*` response headers, without API credentials. `verify` reads the source again without writes, compares it with the backup snapshot, and verifies that the continuation updated additional clips.
-
-Reports are `.local/staging-postgres/restore-report.json`, `migration-report.json`, `migration-replay-report.json`, `live-sync-report.json`, and `verification-report.json`. The original archive and manifest remain under `.local/backups/`. `stop` retains all data; use `staging -- start` to restart the same local cluster. `.local/staging-postgres/.env.staging` contains the local connection as `STAGING_DATABASE_URL` and does not modify the application's normal `DATABASE_URL`.
-
-For a production database upgrade, `staging -- production-backup` creates a fresh read-only application backup without changing the staging backup pointer. `staging -- production-migrate` requires that backup to be less than an hour old, validates its checksum, locks original application tables during verification, and runs the shared migration transaction. Any original-table mismatch before commit rolls back the migrations. The operation records a private production migration report; it does not start schedulers or deploy application code.
-
 ## Overview reporting
 
 `GET /api/analytics/overview/:username?days=7|30|90` provides the Overview report (the API accepts integer periods from 1 to 365 days). Deploy the backend endpoint before releasing the frontend that consumes it. No schema migration is needed for this report.
@@ -150,19 +195,3 @@ Period video gains require a same-date snapshot at the endpoint and a same-date 
 Publication-cohort rankings, median views, average views, weighted ER and shares per 1,000 views use the latest available statistics of tracked clips published within the selected dates. Those lifetime counters can include activity after the reporting window and older clips have had more time to accumulate views; the UI labels this distinction. Weighted ER is `(sum(likes) + sum(comments) + sum(shares)) / sum(views) * 100`. Missing-stat clips are excluded from that calculation and the measured sample count remains visible. Growth rankings can show individual measurable clips even when channel-wide coverage is incomplete. Neither rankings nor follower gains attribute new followers to a specific clip. Age-normalized 24-hour and 7-day video comparisons still require sufficiently timed historical snapshots and are not estimated.
 
 Coverage includes both periods' observed channel days, baseline availability, tracked versus reported video counts, current measurement counts, and the oldest video update. A successful sync is not evidence that historical period coverage is complete. The report performs database reads only; requesting it does not sync TikTok or consume upstream API quota.
-
-## Remaining work
-
-The TikTok multiplatform foundation has passed a local PostgreSQL staging migration rehearsal: 5,617 legacy rows match, 7/30/90-day Overview parity passes, and repeat import adds no rows. The existing sync runtime now supports guarded `staging-legacy` and `staging-v2` modes; admission drain, tail reconciliation, v2 writes and rollback/replay have also passed on local PostgreSQL with a synthetic provider. See [the staging runbook](docs/runbooks/multiplatform-staging.md) for commands and evidence. Production keeps its default legacy writer and routes; YouTube is not enabled. Use direct `node/tsx` commands in that runbook when passing flags from PowerShell.
-
-A separate ephemeral live TikTok test passed with 3 HTTP requests and 63 verified publication observations across 2 pages. The disposable cluster was removed after rollback checks; durable production retention remains unapproved. See the [RapidAPI/TikWM policy review](docs/runbooks/rapidapi-live-policy-review.md).
-
-Production v2 is **NO-GO** until its policy, runtime/reader, migration/deployment, monitoring and replay gates pass. The [production rollout plan](docs/runbooks/production-rollout.md) links the monitoring, rollback and readiness implementation plans. These are planning documents; no production rollout has been performed.
-
-Confirm production URLs, securely install server credentials, select one scheduling mode and verify the deployment health/status after rollout. Multi-channel selection remains follow-up work. Keep the prior application revision and database backup available for recovery; restoring a backup also removes subsequent writes.
-
-Staged v2 HTTP serving now reads UUID publications directly, including new clips without legacy mappings, through a shared reader/sync database context. See [the staged reader contract and rehearsal](docs/runbooks/staged-serving-reader.md). The deployed frontend and production legacy mode remain unchanged.
-
-The frontend now supports an opt-in local v2 staging build with a private server-side bridge, exact metrics and UUID adapters. See [frontend staging setup and validation](docs/runbooks/frontend-staging-v2.md). Production remains on the default legacy build.
-
-Production v2 readiness now has an [offline preflight and policy/target verifier foundation](docs/runbooks/production-preflight.md). A pending record reports all six production gates as blocked without opening a production connection; this does not enable rollout.

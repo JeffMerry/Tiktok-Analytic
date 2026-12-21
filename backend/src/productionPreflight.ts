@@ -2,9 +2,8 @@ import type {DatabaseQuery} from './config/db';
 import fs from 'fs';
 import path from 'path';
 import {createHash} from 'crypto';
-import {assessOfflineRelease} from './ops/releasePreflight';
 
-/** Existing legacy deployment check. Dependencies are lazy so offline v2 assessment cannot connect. */
+/** Deployment check run on the server before restart. */
 export async function productionPreflight(env:NodeJS.ProcessEnv=process.env,query?:DatabaseQuery) {
     const {validateProductionConfig}=await import('./services/productionConfig');
     const {checkSyncSchema}=await import('./checkSyncSchema');
@@ -22,25 +21,9 @@ export async function productionPreflight(env:NodeJS.ProcessEnv=process.env,quer
     return config;
 }
 
-export function offlineReleasePreflight(args:string[]) {
-    if(args.length!==0&&(args.length!==2||args[0]!=='--record'))throw new Error('INVALID_RELEASE_ARGUMENTS');
-    let record:unknown;
-    if(args.length){
-        const file=args[1],stat=fs.statSync(file);
-        if(!stat.isFile()||stat.size>131072)throw new Error('INVALID_RELEASE_RECORD');
-        const raw=fs.readFileSync(file,'utf8');
-        if(Buffer.byteLength(raw,'utf8')>131072)throw new Error('INVALID_RELEASE_RECORD');
-        record=JSON.parse(raw);
-    }
-    return assessOfflineRelease(record);
-}
-
 if(require.main===module){
     const args=process.argv.slice(2);
-    if(args[0]==='--v2-release'){
-        try{const report=offlineReleasePreflight(args.slice(1));console.log(JSON.stringify(report));process.exitCode=report.ready?0:1;}
-        catch{console.log(JSON.stringify({scope:'offline-production-v2',ready:false,code:'INVALID_RELEASE_RECORD',productionConnectionAttempted:false}));process.exitCode=1;}
-    }else if(args.length){
+    if(args.length){
         console.error('Invalid preflight arguments');process.exitCode=1;
     }else{
         void import('dotenv').then(m=>m.default.config({quiet:true,path:process.env.TIKTOK_RUNTIME_ENV_FILE||'.env',override:!!process.env.TIKTOK_RUNTIME_ENV_FILE})).then(()=>productionPreflight()).then(config=>{

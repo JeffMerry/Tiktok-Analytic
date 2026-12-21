@@ -3,24 +3,19 @@
 import { useEffect, useState, useCallback, useRef} from "react";
 import { Sidebar } from "@/components/sidebar";
 import { Topbar } from "@/components/topbar";
-import { API_BASE_URL, IS_STAGING_V2 } from "@/lib/config";
+import { API_BASE_URL } from "@/lib/config";
 import { SyncStatusCard, ChannelSyncStatus } from "@/components/sync-status-card";
 import { AdminSyncDialog } from "@/components/admin-sync-dialog";
 import { OverviewDashboard, OverviewReport } from "@/components/overview-dashboard";
 import { canSendAdminToken } from "@/lib/admin-auth";
-import { assertV2 } from "@/src/services/api";
 import { LoadError } from "@/components/load-error";
 import { DashboardPlatformSwitch } from "@/components/dashboard-platform-switch";
 
 const STATUS_UNAVAILABLE_NOTICE = "อ่านสถานะการอัปเดตไม่ได้ ข้อมูลรายงานยังแสดงได้ตามปกติ";
 
-export function TikTokDashboard({ collectorPreview = false, analyticsPreview = false, showYouTubeSwitch = false }: {
-  collectorPreview?: boolean;
-  analyticsPreview?: boolean;
-  showYouTubeSwitch?: boolean;
-}) {
-  const syncStatusUrl = analyticsPreview ? "/api/analytics-preview/sync" : `${API_BASE_URL}/sync/jjayallday`;
-  const canRequestSync = !analyticsPreview && !IS_STAGING_V2;
+const syncStatusUrl = `${API_BASE_URL}/sync/jjayallday`;
+
+export function TikTokDashboard({ showYouTubeSwitch = false }: { showYouTubeSwitch?: boolean }) {
   const [data, setData] = useState<OverviewReport | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -38,7 +33,7 @@ export function TikTokDashboard({ collectorPreview = false, analyticsPreview = f
   const fetchAnalytics = useCallback(async (isManualRefresh = false, signal?: AbortSignal) => {
     const currentRequest = ++requestId.current;
     try {
-      if (isManualRefresh && canRequestSync) {
+      if (isManualRefresh) {
         if (!canSendAdminToken(API_BASE_URL, window.location.origin)) throw new Error("ต้องตั้งค่าเว็บไซต์และ API เป็น HTTPS ก่อนส่งรหัสผู้ดูแล");
         setIsRefreshing(true);
       } else {
@@ -48,7 +43,7 @@ export function TikTokDashboard({ collectorPreview = false, analyticsPreview = f
 
       // หากเป็นการรีเฟรชข้อมูลแบบกดเอง (Manual Refresh)
       // ให้สั่งยิง API สแครปข้อมูลสดล่าสุดจาก TikTok เข้า Database ก่อน
-      if (isManualRefresh && canRequestSync) {
+      if (isManualRefresh) {
         setRefreshSuccess(false);
         setSyncNotice(null);
         try {
@@ -70,9 +65,8 @@ export function TikTokDashboard({ collectorPreview = false, analyticsPreview = f
         }
       }
       const days = Number.parseInt(selectedPeriod, 10);
-      const overviewUrl = analyticsPreview ? "/api/analytics-preview/overview" : `${API_BASE_URL}/analytics/overview/jjayallday`;
       const [channelRes, statusResult] = await Promise.all([
-        fetch(`${overviewUrl}?days=${days}`, { signal }),
+        fetch(`${API_BASE_URL}/analytics/overview/jjayallday?days=${days}`, { signal }),
         fetch(syncStatusUrl, { signal })
           .then(response => response.ok ? response.json() : null).catch(() => null),
       ]);
@@ -81,7 +75,6 @@ export function TikTokDashboard({ collectorPreview = false, analyticsPreview = f
       if (!channelRes.ok || !channelResult.data?.period || !channelResult.data?.quality) {
         throw new Error(channelResult.message || "ข้อมูลภาพรวมไม่ครบ กรุณาลองโหลดใหม่");
       }
-      assertV2(channelResult);
       setData(channelResult.data);
       setError(null);
 
@@ -103,7 +96,7 @@ export function TikTokDashboard({ collectorPreview = false, analyticsPreview = f
         setIsRefreshing(false);
       }
     }
-  }, [analyticsPreview, canRequestSync, selectedPeriod, syncStatusUrl]);
+  }, [selectedPeriod]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -129,7 +122,7 @@ export function TikTokDashboard({ collectorPreview = false, analyticsPreview = f
       } catch { /* Preserve the last known status during a temporary connection failure. */ }
     }, wasRunning ? 3000 : 30000);
     return () => { controller.abort(); clearInterval(timer); };
-  }, [syncStatus?.running, syncStatus?.latestRun?.finished_at, fetchAnalytics, syncStatusUrl]);
+  }, [syncStatus?.running, syncStatus?.latestRun?.finished_at, fetchAnalytics]);
 
   const handlePeriodChange = (period: string) => {
     if (period === selectedPeriod) return;
@@ -143,7 +136,7 @@ export function TikTokDashboard({ collectorPreview = false, analyticsPreview = f
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Topbar */}
-        <Topbar rightContent={collectorPreview || showYouTubeSwitch ? <DashboardPlatformSwitch selected="tiktok" /> : undefined}>
+        <Topbar rightContent={showYouTubeSwitch ? <DashboardPlatformSwitch selected="tiktok" /> : undefined}>
           <div>
             <h1 className="page-title">
               ภาพรวมช่อง
@@ -165,8 +158,7 @@ export function TikTokDashboard({ collectorPreview = false, analyticsPreview = f
             <div className="space-y-6">
               <OverviewDashboard data={data} selectedPeriod={selectedPeriod} onPeriodChange={handlePeriodChange}
                 isLoading={loading} isRefreshing={isRefreshing || syncStatus?.running === true} refreshSuccess={refreshSuccess}
-                showPartialFollowers={collectorPreview}
-                onRefresh={() => !canRequestSync ? void fetchAnalytics(false) : adminToken.current ? void fetchAnalytics(true) : setAuthorizeOpen(true)} />
+                onRefresh={() => adminToken.current ? void fetchAnalytics(true) : setAuthorizeOpen(true)} />
               <SyncStatusCard status={syncStatus} />
               {hasAdminToken && <button type="button" onClick={() => { adminToken.current = ""; setHasAdminToken(false); }} className="text-xs text-muted-foreground">ล้างรหัสผู้ดูแลจากแท็บนี้</button>}
             </div>

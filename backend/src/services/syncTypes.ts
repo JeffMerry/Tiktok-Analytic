@@ -1,31 +1,45 @@
-export interface TikTokUserInfo {
-    username: string;
-    displayName: string;
-    avatarUrl: string;
+export type Platform = 'tiktok' | 'youtube' | 'instagram' | 'facebook';
+export const PLATFORMS: readonly Platform[] = ['tiktok', 'youtube', 'instagram', 'facebook'];
+
+/** Account-level counters as one platform reports them. NULL means not returned, never zero. */
+export interface AccountProfile {
+    handle: string;
+    platformId?: string | null;
+    displayName: string | null;
+    avatarUrl: string | null;
     isVerified: boolean;
-    followers: number;
-    likes: number;
-    videoCount: number;
+    followers: number | null;
+    likes: number | null;
+    views?: number | null;
+    postsCount: number | null;
+    extra?: Record<string, unknown>;
 }
 
-export interface VideoSnapshot {
-    videoId: string;
-    caption: string;
-    coverUrl: string;
-    duration: number;
-    postedAt: Date;
-    views: number;
-    likes: number;
-    comments: number;
-    shares: number;
-    favorites: number;
+export interface PostSnapshot {
+    postId: string;
+    format?: string;
+    caption: string | null;
+    url?: string | null;
+    thumbnailUrl: string | null;
+    duration: number | null;
+    publishedAt: Date | null;
+    views: number | null;
+    likes: number | null;
+    comments: number | null;
+    shares: number | null;
+    saves: number | null;
+    extra?: Record<string, unknown>;
 }
 
-export interface VideoPage { videos: VideoSnapshot[]; nextCursor: string | null }
-export interface TikTokProvider {
-    profile(username: string): Promise<TikTokUserInfo>;
-    posts(username: string, cursor: string): Promise<VideoPage>;
+export interface PostPage { posts: PostSnapshot[]; nextCursor: string | null }
+
+/** One implementation per platform: collectors/tiktok.ts, later youtube.ts, instagram.ts, facebook.ts. */
+export interface Collector {
+    profile(handle: string): Promise<AccountProfile>;
+    /** cursor '0' is the newest page. */
+    posts(handle: string, cursor: string): Promise<PostPage>;
 }
+
 export type SyncSource = 'manual' | 'cron' | 'scheduler' | 'backfill';
 export type SyncMode = 'latest' | 'rotating' | 'backfill';
 export interface SyncRun {
@@ -41,7 +55,6 @@ export interface SyncRun {
     videos_processed: number | null;
     pages_processed: number | null;
     api_requests: number;
-    quota_units?: number | null;
     sweep_completed: boolean | null;
     error_code: string | null;
     error_message: string | null;

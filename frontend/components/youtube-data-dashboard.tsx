@@ -1,49 +1,43 @@
 import Link from "next/link";
-import { Pool } from "pg";
 import { DashboardPlatformSwitch } from "@/components/dashboard-platform-switch";
 import { Sidebar } from "@/components/sidebar";
 import { Topbar } from "@/components/topbar";
-import { isAnalyticsPreview, isYouTubeProductionEnabled } from "@/lib/analytics-preview";
+import { API_BASE_URL } from "@/lib/config";
+import { formatMetric, type Metric } from "@/lib/metrics";
 
-type Snapshot = {
-  video_id: string; title: string | null; published_date: string | null; record_date: string;
-  views: string | null; likes: string | null; comments: string | null;
+type Account = { handle: string; display_name: string | null };
+type Snapshot = { date: string; followers: Metric; views: Metric; posts_count: Metric };
+type Summary = { account: Account; latest: Snapshot | null; postsTracked: number; retentionDays: number | null };
+type Post = {
+  post_id: string; caption: string | null; url: string | null; published_date: string | null; record_date: string | null;
+  views: Metric; likes: Metric; comments: Metric;
 };
+type Page = { data: Post[]; pagination: { page: number; totalPages: number } };
 
-const pageSize = 30;
-let pool: Pool | undefined;
-const numberFormat = new Intl.NumberFormat("th-TH");
-const count = (value: string | null) => value === null ? "—" : numberFormat.format(BigInt(value));
-
-async function readPage(page: number): Promise<Snapshot[]> {
-  const production = isYouTubeProductionEnabled();
-  if (!production && !isAnalyticsPreview()) throw new Error("YouTube dashboard unavailable");
-  if (!pool) {
-    const url = new URL((production ? process.env.YOUTUBE_PRODUCTION_READER_URL : process.env.YOUTUBE_PREVIEW_READER_URL) ?? "");
-    const encodedCa = production ? process.env.YOUTUBE_PRODUCTION_READER_CA : process.env.YOUTUBE_PREVIEW_READER_CA;
-    const ca = Buffer.from(encodedCa ?? "", "base64").toString("utf8");
-    const expectedRole = production ? "youtube_snapshot_production" : "youtube_snapshot_preview";
-    if (url.protocol !== "postgresql:" || !/^[a-z0-9.-]+(?:\.supabase\.co|\.pooler\.supabase\.com)$/.test(url.hostname) ||
-        !new RegExp(`^${expectedRole}(?:\\.[a-z0-9]+)?$`).test(url.username) || url.pathname !== "/postgres" ||
-        !url.password || url.search || url.hash || !ca.includes("-----BEGIN CERTIFICATE-----")) {
-      throw new Error("YouTube reader configuration invalid");
-    }
-    pool = new Pool({ host: url.hostname, port: Number(url.port || 5432), user: url.username,
-      password: decodeURIComponent(url.password), database: "postgres",
-      ssl: { ca, rejectUnauthorized: true, servername: url.hostname },
-      connectionTimeoutMillis: 5000, statement_timeout: 6000, idleTimeoutMillis: 5000, max: 1, allowExitOnIdle: true });
-    pool.on("error", () => { /* The next request can open a new connection. */ });
-  }
-  const { rows } = await pool.query<Snapshot>(
-    "SELECT video_id,title,published_date,record_date,views,likes,comments FROM youtube_data_preview.jjayallday_latest " +
-    "ORDER BY published_date DESC NULLS LAST,video_id LIMIT $1 OFFSET $2", [pageSize + 1, (page - 1) * pageSize],
-  );
-  return rows;
+/** The handle shown on the YouTube tab. Server-only; the tab is hidden when it is not set. */
+export function youtubeHandle(env: NodeJS.ProcessEnv = process.env): string | null {
+  const handle = env.YOUTUBE_HANDLE?.trim().replace(/^@/, "").toLowerCase();
+  return handle && /^[a-z0-9_.-]{3,100}$/.test(handle) ? handle : null;
 }
 
-export async function YouTubeDataDashboard({ page }: { page: number }) {
-  const snapshots = await readPage(page).catch(() => null);
+async function read<T>(path: string): Promise<T> {
+  // Data changes once a day; a short cache keeps the page fast without hiding a fresh sync for long.
+  const response = await fetch(`${API_BASE_URL}/social/youtube/${path}`, { next: { revalidate: 300 } });
+  if (!response.ok) throw new Error(`YouTube API ${response.status}`);
+  return response.json() as Promise<T>;
+}
+
+export async function YouTubeDataDashboard({ handle, page }: { handle: string; page: number }) {
+  const [summary, posts] = await Promise.all([
+    read<{ data: Summary }>(encodeURIComponent(handle)).then(body => body.data).catch(() => null),
+    read<Page>(`${encodeURIComponent(handle)}/posts?page=${page}`).catch(() => null),
+  ]);
   const pageHref = (value: number) => "/?platform=youtube&page=" + value;
+  const stats = summary && [
+    ["ผู้ติดตาม", summary.latest?.followers],
+    ["ยอดวิวรวมของช่อง", summary.latest?.views],
+    ["คลิปทั้งหมด", summary.latest?.posts_count],
+  ] as const;
   return <div className="flex min-h-svh bg-background">
     <Sidebar />
     <div className="flex min-w-0 flex-1 flex-col">
@@ -53,30 +47,44 @@ export async function YouTubeDataDashboard({ page }: { page: number }) {
       <main id="main-content" tabIndex={-1} className="flex-1 space-y-6 px-4 py-7 pb-24 sm:px-6 lg:px-10">
         <section className="rounded-2xl border border-border bg-card">
           <div className="border-b border-border p-5">
-            <h2 className="text-lg font-semibold">เจออเดย์ <span className="text-muted-foreground">@jjayallday</span></h2>
-            <p className="mt-1 text-sm text-muted-foreground">สถิติคลิปล่าสุดจาก YouTube Data API</p>
+            <h2 className="text-lg font-semibold">
+              {summary?.account.display_name ?? handle} <span className="text-muted-foreground">@{handle}</span>
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              สถิติจาก YouTube Data API{summary?.latest ? ` อัปเดตล่าสุด ${summary.latest.date}` : ""}
+              {summary?.retentionDays ? ` เก็บย้อนหลัง ${summary.retentionDays} วันตามนโยบาย YouTube` : ""}
+            </p>
           </div>
-          {snapshots === null ? <p className="p-5 text-sm" role="alert">โหลดสถิติ YouTube ไม่สำเร็จ</p> :
-            snapshots.length === 0 ? <p className="p-5 text-sm">ไม่มีสถิติคลิปในหน้านี้</p> :
+          {stats && <dl className="grid grid-cols-1 gap-px border-b border-border bg-border sm:grid-cols-3">
+            {stats.map(([label, value]) => <div key={label} className="bg-card p-5">
+              <dt className="text-sm text-muted-foreground">{label}</dt>
+              <dd className="mt-1 text-2xl font-semibold tabular-nums">{formatMetric(value)}</dd>
+            </div>)}
+          </dl>}
+          {posts === null ? <p className="p-5 text-sm" role="alert">โหลดสถิติ YouTube ไม่สำเร็จ</p> :
+            posts.data.length === 0 ? <p className="p-5 text-sm">ไม่มีสถิติคลิปในหน้านี้</p> :
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead><tr className="border-b border-border text-left text-muted-foreground">
                     {["คลิป", "วันเผยแพร่", "วันที่เก็บสถิติ", "วิว", "ไลก์", "คอมเมนต์"].map(field =>
                       <th key={field} className="whitespace-nowrap px-5 py-3" scope="col">{field}</th>)}
                   </tr></thead>
-                  <tbody>{snapshots.slice(0, pageSize).map(row => <tr key={row.video_id} className="border-b border-border last:border-0">
-                    <td className="min-w-48 px-5 py-3"><a className="hover:underline" href={"https://www.youtube.com/watch?v=" + encodeURIComponent(row.video_id)}>{row.title ?? row.video_id}</a></td>
+                  <tbody>{posts.data.map(row => <tr key={row.post_id} className="border-b border-border last:border-0">
+                    <td className="min-w-48 px-5 py-3">
+                      <a className="hover:underline" href={row.url ?? "https://www.youtube.com/watch?v=" + encodeURIComponent(row.post_id)}>{row.caption ?? row.post_id}</a>
+                    </td>
                     <td className="whitespace-nowrap px-5 py-3">{row.published_date ?? "—"}</td>
-                    <td className="whitespace-nowrap px-5 py-3">{row.record_date}</td>
+                    <td className="whitespace-nowrap px-5 py-3">{row.record_date ?? "—"}</td>
                     {[row.views, row.likes, row.comments].map((value, index) =>
-                      <td key={index} className="px-5 py-3 tabular-nums">{count(value)}</td>)}
+                      <td key={index} className="px-5 py-3 tabular-nums">{formatMetric(value)}</td>)}
                   </tr>)}</tbody>
                 </table>
               </div>}
         </section>
-        {snapshots && (page > 1 || snapshots.length > pageSize) && <nav aria-label="หน้ารายการคลิป" className="flex gap-5 text-sm">
+        {posts && posts.pagination.totalPages > 1 && <nav aria-label="หน้ารายการคลิป" className="flex gap-5 text-sm">
           {page > 1 && <Link className="underline" href={pageHref(page - 1)}>ก่อนหน้า</Link>}
-          {snapshots.length > pageSize && <Link className="underline" href={pageHref(page + 1)}>ถัดไป</Link>}
+          <span className="text-muted-foreground">หน้า {posts.pagination.page} / {posts.pagination.totalPages}</span>
+          {page < posts.pagination.totalPages && <Link className="underline" href={pageHref(page + 1)}>ถัดไป</Link>}
         </nav>}
       </main>
     </div>

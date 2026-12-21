@@ -8,7 +8,6 @@ import { LoadError } from "@/components/load-error";
 import { TopVideosCard, type TopVideoItem } from "@/components/stats/top-videos-card";
 import { getCalendarData, type CalendarVideoItem, type YearMonthStat } from "@/src/services/api";
 
-import { IS_STAGING_V2 } from "@/lib/config";
 import { formatMetric, formatCompactMetric, sumMetrics, percentMetric, imageSource } from "@/lib/metrics";
 const months = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
 const weekdays = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
@@ -109,7 +108,7 @@ export default function CalendarPage() {
                 <button type="button" onClick={() => { setActiveYear(today.year); setActiveMonthIndex(today.month - 1); setSelectedDay(today.day); }} className="calendar-control px-3">วันนี้</button>
               </div>
               <div role="group" aria-label="มุมมองปฏิทิน" className="flex gap-1">
-                {((IS_STAGING_V2 && !yearMonthlyStats.length && viewMode !== "Year" ? ["Month"] : ["Month", "Year"]) as ("Month" | "Year")[]).map(mode => <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}
+                {(["Month", "Year"] as const).map(mode => <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}
                   className={`min-h-11 rounded-lg px-4 text-sm font-medium transition-colors ${viewMode === mode ? "bg-action text-white" : "text-muted-foreground hover:bg-secondary hover:text-foreground"}`}>{mode === "Month" ? "เดือน" : "ปี"}</button>)}
               </div>
             </div>

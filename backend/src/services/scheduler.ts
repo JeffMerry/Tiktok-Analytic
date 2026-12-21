@@ -1,23 +1,34 @@
 import cron from 'node-cron';
 import db, {type DatabaseQuery} from '../config/db';
-import { syncService } from './syncRuntime';
+import { syncServices } from './syncRuntime';
 import type { SyncService } from './syncService';
+import type { Platform } from './syncTypes';
 
-export async function syncAllChannels(service: Pick<SyncService, 'run'> = syncService, query: DatabaseQuery = db.query) {
-    const channels = await query<{ username: string }>('SELECT username FROM channels ORDER BY id');
-    for (const channel of channels.rows) {
+type Services = Partial<Record<Platform, Pick<SyncService, 'run'>>>;
+
+/** Daily sync of every active account whose platform has a collector. */
+export async function syncAllAccounts(services: Services = syncServices, query: DatabaseQuery = db.query) {
+    const accounts = await query<{ platform: Platform; handle: string }>(
+        'SELECT platform, handle FROM social.accounts WHERE is_active ORDER BY id');
+    for (const account of accounts.rows) {
+        const service = services[account.platform];
+        if (!service) continue;
         try {
-            const result = await service.run(channel.username, 'scheduler', 'rotating');
-            console.log(`[Sync] ${channel.username}: ${result.skipped ? 'already synced today' : result.run?.status}`);
+            const result = await service.run(account.handle, 'scheduler', 'rotating');
+            console.log(`[Sync] ${account.platform}/${account.handle}: ${result.skipped ? 'already synced today' : result.run?.status}`);
         } catch {
-            // One channel's failure or active manual sync must not stop the other channels.
-            console.error(`[Sync] ${channel.username}: unavailable or already running; check sync history`);
+            // One account's failure or active manual sync must not stop the others.
+            console.error(`[Sync] ${account.platform}/${account.handle}: unavailable or already running; check sync history`);
         }
     }
+    // YouTube data older than 29 days must go (YouTube API Services policy).
+    await query('SELECT social.purge_expired()');
 }
 
-export function startCronJobs(service = syncService, query: DatabaseQuery = db.query) {
-    const { schedulerMode, schedule } = service.config;
+export function startCronJobs(services: Services & { config: SyncService['config'] } = { ...syncServices, config: syncServices.tiktok!.config },
+    query: DatabaseQuery = db.query, random: () => number = Math.random,
+    wait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+    const { schedulerMode, schedule } = services.config;
     if (!cron.validate(schedule)) throw new Error('Invalid SYNC_CRON_SCHEDULE');
     if (schedulerMode !== 'internal') {
         console.log(`[Scheduler] mode=${schedulerMode}; internal scheduler disabled`);
@@ -25,10 +36,19 @@ export function startCronJobs(service = syncService, query: DatabaseQuery = db.q
     }
     console.log(`[Scheduler] ${schedule} Asia/Bangkok; external cron disabled`);
     const run = async () => {
-        try { await syncAllChannels(service, query); }
-        catch { console.error('[Scheduler] Cannot read tracked channels'); }
+        try { await syncAllAccounts(services, query); }
+        catch { console.error('[Scheduler] Cannot read tracked accounts'); }
     };
-    const task = cron.schedule(schedule, run, { timezone: 'Asia/Bangkok', noOverlap: true });
+    // A random start minute keeps the daily calls from arriving at exactly the same time every day.
+    const scheduled = async () => {
+        const minutes = Math.floor(random() * (services.config.startJitterMinutes + 1));
+        if (minutes) {
+            console.log(`[Scheduler] starting in ${minutes} min`);
+            await wait(minutes * 60000);
+        }
+        await run();
+    };
+    const task = cron.schedule(schedule, scheduled, { timezone: 'Asia/Bangkok', noOverlap: true });
     // Catch up once after a restart; the database deduplicates successful daily work across processes.
     void run();
     return task;

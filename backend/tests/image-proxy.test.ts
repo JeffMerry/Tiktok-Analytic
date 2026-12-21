@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import type { Server } from 'http';
-import { createImageProxyRouter, followImage, imageUrl, publicAddress, publicAddresses, ProxyResponse } from '../src/services/imageProxy';
+import { createImageProxyRouter, followImage, imageHosts, imageUrl, publicAddress, publicAddresses, ProxyResponse } from '../src/services/imageProxy';
 import type { DatabaseQuery } from '../src/config/db';
 
 const hosts = ['tiktokcdn-eu.com'];
@@ -62,22 +62,23 @@ test('HTML and SVG cannot be served as images', async () => {
     }
 });
 
-test('scoped lookup and disabled refresh never invoke legacy queries or metadata fetches', async () => {
-    let calls=0, lookups=0;
-    const app=express();
-    app.use(createImageProxyRouter((async()=>{assert.fail('legacy query');}) as DatabaseQuery,
-        async()=>{calls++;return calls===1 ? {status:403,headers:{},data:Buffer.alloc(0)} : {status:200,headers:{'content-type':'image/jpeg'},data:Buffer.from([0xff,0xd8,0xff])};},
-        {consume:async()=>({allowed:true,retryAfter:1,remaining:1})},hosts,
-        {refreshAllowed:false,cacheMaxAgeSeconds:0,lookup:async url=>{lookups++;return url.endsWith('/known')?{video_id:'one',username:'demo',kind:'video'}:null;}}));
-    const local=await new Promise<Server>(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});
+test('an expired link is reported once and never refreshed through another service', async () => {
+    const fetched: string[] = [];
+    const app = express();
+    app.use(createImageProxyRouter((async () => ({ rows: [{ video_id: 'one', username: 'demo', kind: 'video' }] })) as DatabaseQuery,
+        async url => { fetched.push(url.hostname); return { status: 403, headers: {}, data: Buffer.alloc(0) }; },
+        { consume: async () => ({ allowed: true, retryAfter: 1, remaining: 1 }) }, hosts));
+    const local = await new Promise<Server>(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     try {
-        const address=local.address();assert.ok(address&&typeof address!=='string');
-        const endpoint=`http://127.0.0.1:${address.port}/proxy-image?url=`;
-        assert.equal((await fetch(endpoint+encodeURIComponent('https://p16.tiktokcdn-eu.com/unknown'))).status,404);
-        assert.equal(calls,0);
-        assert.equal((await fetch(endpoint+encodeURIComponent('https://p16.tiktokcdn-eu.com/known'))).status,502);
-        assert.equal(calls,1);assert.equal(lookups,2);
-        const image=await fetch(endpoint+encodeURIComponent('https://p16.tiktokcdn-eu.com/known'));
-        assert.equal(image.status,200);assert.equal(image.headers.get('cache-control'),'no-store');
-    } finally {local.closeAllConnections();await new Promise<void>(resolve=>local.close(()=>resolve()));}
+        const address = local.address(); assert.ok(address && typeof address !== 'string');
+        const result = await fetch(`http://127.0.0.1:${address.port}/proxy-image?url=` + encodeURIComponent('https://p16.tiktokcdn-eu.com/expired'));
+        assert.equal(result.status, 404);
+        assert.equal(result.headers.get('cache-control'), 'no-store');
+        assert.deepEqual(fetched, ['p16.tiktokcdn-eu.com'], 'only the image itself is requested');
+    } finally { local.closeAllConnections(); await new Promise<void>(resolve => local.close(() => resolve())); }
+});
+
+test('the default host list no longer includes tikwm.com', () => {
+    assert.throws(() => imageUrl('https://www.tikwm.com/video/cover/1.jpg', imageHosts({})));
+    assert.ok(imageUrl('https://p16-sign.tiktokcdn.com/a.jpeg', imageHosts({})));
 });

@@ -1,12 +1,14 @@
 import { Router, Request, Response, RequestHandler } from 'express';
 import { syncService } from '../services/syncRuntime';
 import { SyncService } from '../services/syncService';
-import { normalizeUsername } from '../services/syncConfig';
-import { SyncError, SyncMode, SyncSource } from '../services/syncTypes';
+import { normalizeHandle, normalizeUsername } from '../services/syncConfig';
+import { PLATFORMS, type Platform, SyncError, SyncMode, SyncSource } from '../services/syncTypes';
+
+export type PlatformSyncs = Partial<Record<Platform, Pick<SyncService, 'start' | 'status'>>>;
 import { RateLimiter, rateGuard, readSecurityConfig, requireToken, SecurityConfig } from '../services/security';
 
 export function createSyncRouter(service: Pick<SyncService, 'start' | 'status' | 'config'> = syncService,
-    security: SecurityConfig = readSecurityConfig(), limiter: Pick<RateLimiter, 'consume'> = new RateLimiter()) {
+    security: SecurityConfig = readSecurityConfig(), limiter: Pick<RateLimiter, 'consume'> = new RateLimiter(), platforms: PlatformSyncs = {}) {
     const router = Router();
     const failure = (error: unknown, res: Response) => {
         if (error instanceof SyncError) return res.status(error.code === 'SYNC_BUSY' ? 409 : 503).json({ success: false, code: error.code, message: error.message });
@@ -49,6 +51,30 @@ export function createSyncRouter(service: Pick<SyncService, 'start' | 'status' |
         }
         next();
     };
+    // Other platforms: /api/sync/:platform/:handle (status) and POST /api/track/:platform/:handle (manual refresh).
+    const platformTarget = (req: Request, res: Response) => {
+        const platform = String(req.params.platform) as Platform;
+        const target = PLATFORMS.includes(platform) ? platforms[platform] : undefined;
+        if (!target) { res.status(404).json({ success: false, message: 'แพลตฟอร์มนี้ยังไม่เปิดเก็บข้อมูล' }); return null; }
+        try { return { target, handle: normalizeHandle(req.params.handle, platform) }; }
+        catch { res.status(400).json({ success: false, message: 'ชื่อบัญชีไม่ถูกต้อง' }); return null; }
+    };
+    router.get('/sync/:platform/:handle', rateGuard(limiter, 'sync-status', 120), async (req, res) => {
+        res.setHeader('Cache-Control', 'no-store');
+        const found = platformTarget(req, res);
+        if (!found) return;
+        try { res.json({ success: true, data: await found.target.status(found.handle) }); }
+        catch (error) { failure(error, res); }
+    });
+    router.post('/track/:platform/:handle', ...protect('sync'), async (req, res) => {
+        const found = platformTarget(req, res);
+        if (!found) return;
+        try {
+            const result = await found.target.start(found.handle, 'manual', 'latest');
+            res.status(result.accepted ? 202 : 200).json({ success: true, ...result });
+        }
+        catch (error) { failure(error, res); }
+    });
     router.get('/track/:username', ...protect('sync'), execute('manual', 'latest'));
     router.post('/track/:username', ...protect('sync'), execute('manual', 'latest'));
     router.get('/backfill/:username', ...protect('backfill'), execute('backfill', 'backfill'));

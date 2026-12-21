@@ -6,14 +6,11 @@
   "scripts": {
     "dev": "tsx watch src/app.ts",
     "migrate": "tsx src/migrationRunner.ts",
+    "import:tiktok-legacy": "tsx src/importLegacyTikTok.ts",
     "inspect": "tsx src/inspect.ts",
     "check:sync-schema": "tsx src/checkSyncSchema.ts",
     "check:production": "tsx src/productionPreflight.ts",
-    "check:v2-release": "tsx src/productionPreflight.ts --v2-release",
     "security:keys": "tsx src/securityKeys.ts",
-    "staging": "tsx src/staging.ts",
-    "monitor:staging": "tsx src/ops/stagingMonitorCli.ts",
-    "multiplatform": "tsx src/multiplatform/cli.ts",
     "test": "tsx --test tests/*.test.ts",
     "build": "tsc",
     "start": "node dist/app.js"
@@ -28,7 +25,6 @@
     "express": "^5.2.1",
     "ipaddr.js": "^2.5.0",
     "node-cron": "^4.6.0",
-    "papaparse": "^5.5.4",
     "pg": "^8.22.0"
   },
   "devDependencies": {
@@ -37,7 +33,6 @@
     "@types/express": "^5.0.6",
     "@types/node": "^26.1.2",
     "@types/node-cron": "^3.0.11",
-    "@types/papaparse": "^5.5.2",
     "@types/pg": "^8.20.0",
     "supabase": "^2.110.0",
     "ts-node": "^10.9.2",

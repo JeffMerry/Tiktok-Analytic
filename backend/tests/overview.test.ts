@@ -1,9 +1,7 @@
 ﻿import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { PGlite } from '@electric-sql/pglite';
 import db from '../src/config/db';
+import { createDatabase } from './helpers/legacyFixture';
 import { buildOverview, getOverview, shiftDate, OverviewVideo } from '../src/services/overview';
 
 const counters = (views: number) => ({ views, likes: views/10, comments: 0, shares: 0 });
@@ -65,9 +63,9 @@ test('cohort uses latest weighted ER and median, excluding clips outside publica
 });
 
 test('overview SQL uses exact Bangkok snapshot dates, latest intraday samples and read-only queries',async()=>{
- const pg=new PGlite();
+ const {pg}=await createDatabase();
  try {
-  await pg.exec(readFileSync(resolve(__dirname,'../schema.sql'),'utf8'));
+  // Seeded in the original TikTok tables, then read through the social import.
   await pg.exec(`INSERT INTO channels(id,username) VALUES(1,'demo');
    INSERT INTO channel_daily_stats(channel_id,followers,total_likes,video_count,record_date,fetched_at)
      VALUES(1,100,100,1,'2026-12-08','2026-12-08T12:00:00+07:00'),(1,105,110,1,'2026-12-09','2026-12-09T12:00:00+07:00'),
@@ -76,7 +74,8 @@ test('overview SQL uses exact Bangkok snapshot dates, latest intraday samples an
    INSERT INTO video_stats(video_id,views,likes,comments,shares,fetched_at) VALUES
      (1,100,10,0,0,'2026-12-08T12:00:00+07:00'),(1,140,14,0,0,'2026-12-10T12:00:00+07:00'),
      (1,190,19,0,0,'2026-12-12T10:00:00+07:00'),(1,200,20,0,0,'2026-12-12T12:00:00+07:00'),
-     (2,50,5,0,0,'2026-12-12T12:00:00+07:00'),(2,999,99,0,0,'2026-12-13T00:01:00+07:00');`);
+     (2,50,5,0,0,'2026-12-12T12:00:00+07:00'),(2,999,99,0,0,'2026-12-13T00:01:00+07:00');
+   SELECT social.import_legacy_tiktok();`);
   const query=(async(sql:string,params?:unknown[])=>{assert.match(sql.trim(),/^SELECT/);return pg.query(sql,params);}) as typeof db.query;
   const report=await getOverview('demo',2,query,new Date('2026-12-12T18:00:00Z'));
   assert.ok(report);assert.equal(report.period.views,110);assert.equal(report.previous.views,40);

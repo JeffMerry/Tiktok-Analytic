@@ -7,7 +7,7 @@ import { Router } from 'express';
 import db, { DatabaseQuery } from '../config/db';
 import { RateLimiter, rateGuard } from './security';
 
-const defaultHosts = ['tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokcdn-eu.com', 'muscdn.com', 'tikwm.com'];
+const defaultHosts = ['tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokcdn-eu.com', 'muscdn.com'];
 export function imageHosts(env: NodeJS.ProcessEnv = process.env) {
     const hosts = (env.IMAGE_PROXY_ALLOWED_HOSTS || defaultHosts.join(',')).split(',').map(host => host.trim().toLowerCase());
     if (hosts.some(host => !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(host))) throw new Error('Invalid IMAGE_PROXY_ALLOWED_HOSTS');
@@ -77,7 +77,7 @@ export function rasterImage(response: ProxyResponse) {
     if (type === 'image/avif') return bytes.subarray(4, 8).toString('ascii') === 'ftyp' && /avif|avis/.test(bytes.subarray(8, 32).toString('ascii'));
     return false;
 }
-export interface ImageProxyOptions { lookup?: (url: string) => Promise<KnownImage | null>; refreshAllowed?: boolean; cacheMaxAgeSeconds?: number }
+export interface ImageProxyOptions { lookup?: (url: string) => Promise<KnownImage | null>; cacheMaxAgeSeconds?: number }
 export function createImageProxyRouter(query: DatabaseQuery = (text, params) => db.query(text, params), fetch = download,
     limiter: Pick<RateLimiter, 'consume'> = new RateLimiter(), hosts = imageHosts(), options: ImageProxyOptions = {}) {
     const cacheMaxAgeSeconds = options.cacheMaxAgeSeconds ?? 86400;
@@ -88,29 +88,17 @@ export function createImageProxyRouter(query: DatabaseQuery = (text, params) => 
         try { imageUrl(requested, hosts); }
         catch { res.status(400).send('Image URL is not allowed'); return; }
         try {
-            const known = options.lookup ? null : await query<KnownImage>(`SELECT v.video_id,c.username,'video' AS kind FROM videos v JOIN channels c ON c.id=v.channel_id WHERE v.cover_url=$1
-                UNION ALL SELECT NULL AS video_id,username,'avatar' AS kind FROM channels WHERE avatar_url=$1 LIMIT 1`, [requested]);
+            // Only images stored by sync are proxied. TikTok signs image links for about two days; an expired link is not
+            // refreshed here (that took an extra call to TikWM). The next sync that returns the clip or profile stores a new link.
+            const known = options.lookup ? null : await query<KnownImage>(`SELECT v.platform_post_id AS video_id,c.handle AS username,'video' AS kind
+                FROM social.posts v JOIN social.accounts c ON c.id=v.account_id WHERE c.platform='tiktok' AND v.thumbnail_url=$1
+                UNION ALL SELECT NULL AS video_id,handle AS username,'avatar' AS kind FROM social.accounts WHERE platform='tiktok' AND avatar_url=$1 LIMIT 1`, [requested]);
             const record = options.lookup ? await options.lookup(requested as string) : known?.rows[0];
             if (!record) { res.status(404).send('Image is not tracked'); return; }
-            const signal = AbortSignal.timeout(12000);
-            let response = await followImage(requested as string, hosts, fetch, signal);
-            if (options.refreshAllowed !== false && [403, 404].includes(response.status)) {
-                const metadataUrl = record.kind === 'video'
-                    ? `https://www.tikwm.com/api/?url=${encodeURIComponent(`https://www.tiktok.com/@${record.username}/video/${record.video_id}`)}`
-                    : `https://www.tikwm.com/api/user/info?unique_id=${encodeURIComponent(record.username)}`;
-                const metadata = await fetch(new URL(metadataUrl), signal);
-                if (metadata.status === 200 && metadata.data.byteLength <= 1024 * 1024) {
-                    const body = JSON.parse(metadata.data.toString('utf8'));
-                    const fresh = record.kind === 'video' ? body.data?.cover || body.data?.origin_cover : body.data?.user?.avatarMedium || body.data?.user?.avatar;
-                    if (typeof fresh === 'string') {
-                        imageUrl(fresh, hosts);
-                        response = await followImage(fresh, hosts, fetch, signal);
-                        if (rasterImage(response)) {
-                            if (record.kind === 'video') await query('UPDATE videos SET cover_url=$1 WHERE video_id=$2', [fresh, record.video_id]);
-                            else await query('UPDATE channels SET avatar_url=$1 WHERE username=$2', [fresh, record.username]);
-                        }
-                    }
-                }
+            const response = await followImage(requested as string, hosts, fetch, AbortSignal.timeout(12000));
+            if ([403, 404, 410].includes(response.status)) {
+                res.set('Cache-Control', 'no-store').status(404).send('Image link expired; it is renewed by the next sync');
+                return;
             }
             const contentType = String(response.headers['content-type'] || '');
             if (!rasterImage(response)) {

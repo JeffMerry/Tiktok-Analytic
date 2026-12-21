@@ -15,17 +15,17 @@ async function inspect() {
             await client.query('BEGIN READ ONLY');
             await client.query("SET LOCAL statement_timeout = '15s'");
             const schema = await client.query(`SELECT table_name, column_name, data_type FROM information_schema.columns
-                WHERE table_schema='public' AND table_name IN ('channels','channel_daily_stats','daily_stats','videos','video_stats','channel_insights','channel_private_insights','sync_runs','channel_sync_state')
-                ORDER BY table_name, ordinal_position`);
+                WHERE table_schema='social' ORDER BY table_name, ordinal_position`);
             console.table(schema.rows);
-            console.log(JSON.stringify({ scheduler: readSyncConfig(), syncSchemaReady: ['sync_runs', 'channel_sync_state'].every(name => schema.rows.some(row => row.table_name === name)) }));
-            if (schema.rows.some(row => row.table_name === 'video_stats')) {
-                const channels = await client.query('SELECT id FROM channels ORDER BY id LIMIT 1');
-                if (channels.rows.length) {
-                    for (const days of [7, 30, 90]) {
-                        const growth = await getGrowth(channels.rows[0].id, days, client.query.bind(client));
-                        console.log(JSON.stringify({ days, coverage: growth.coverage, viewHistoryDays: growth.chartData.filter(point => point.views !== null).length }));
-                    }
+            console.log(JSON.stringify({ scheduler: readSyncConfig(), syncSchemaReady: ['sync_runs', 'sync_state'].every(name => schema.rows.some(row => row.table_name === name)) }));
+            const counts = await client.query(`SELECT platform, COUNT(*)::int AS accounts, COUNT(*) FILTER (WHERE is_active)::int AS active
+                FROM social.accounts GROUP BY platform ORDER BY platform`).catch(() => ({ rows: [] }));
+            console.table(counts.rows);
+            const account = await client.query(`SELECT id FROM social.accounts WHERE platform='tiktok' ORDER BY id LIMIT 1`).catch(() => ({ rows: [] }));
+            if (account.rows.length) {
+                for (const days of [7, 30, 90]) {
+                    const growth = await getGrowth(account.rows[0].id, days, client.query.bind(client));
+                    console.log(JSON.stringify({ days, coverage: growth.coverage, viewHistoryDays: growth.chartData.filter(point => point.views !== null).length }));
                 }
             }
             await client.query('ROLLBACK');
