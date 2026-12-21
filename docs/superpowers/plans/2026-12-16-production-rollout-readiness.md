@@ -1,6 +1,5 @@
 # Production Rollout Readiness Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** ปิดช่องว่าง production ของ TikTok v2 ให้ผ่าน rollout/monitoring/rollback gates โดยพัฒนาและซ้อมบน staging ก่อนขออนุมัติ production
 

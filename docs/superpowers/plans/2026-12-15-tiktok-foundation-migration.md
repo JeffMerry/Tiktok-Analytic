@@ -1,6 +1,5 @@
 # TikTok Foundation and Staging Migration Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Execute inline with review checkpoints after each task.
 
 **Goal:** ย้ายสำเนาข้อมูล TikTok เดิมเข้าโครงสร้างหลายแพลตฟอร์ม และพิสูจน์ความครบถ้วนบน staging ก่อนเริ่มเพิ่ม YouTube
 

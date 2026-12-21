@@ -1,6 +1,5 @@
 # YouTube Public Data Integration Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** เพิ่มหนึ่งช่อง YouTube ลงฐานกลางหลังการย้าย TikTok บน staging ผ่าน โดยเก็บและแสดงข้อมูลสาธารณะตามสิทธิ์ของ API project
 
