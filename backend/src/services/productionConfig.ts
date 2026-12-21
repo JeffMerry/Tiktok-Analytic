@@ -14,6 +14,7 @@ export function productionUrl(value: string | undefined, label: string) {
 export function validateProductionConfig(env: NodeJS.ProcessEnv = process.env) {
     const publicTikTok = env.TIKTOK_COLLECTOR === 'public';
     if (env.TIKTOK_COLLECTOR && !['public', 'rapidapi'].includes(env.TIKTOK_COLLECTOR)) throw new Error('Invalid TIKTOK_COLLECTOR');
+    if (env.TIKTOK_PUBLIC_FALLBACK && !['0', '1'].includes(env.TIKTOK_PUBLIC_FALLBACK)) throw new Error('Invalid TIKTOK_PUBLIC_FALLBACK');
     const required = ['DATABASE_URL', 'ALLOWED_ORIGINS', 'SYNC_SCHEDULER_MODE', 'TRUST_PROXY_HOPS', ...(publicTikTok ? [] : ['RAPIDAPI_KEY', 'RAPIDAPI_HOST'])];
     for (const key of required) {
         if (!env[key]) throw new Error(`Missing ${key}`);

@@ -39,6 +39,7 @@ export class SyncService {
         const cursors = new Set<string>(['0']);
         let latestNext: string | null = null;
         let requested = false;
+        let fallback: string | undefined;
         try {
             const request = async <T>(work: () => Promise<T>) => {
                 if (requested) await this.wait(this.config.delayMs + Math.floor(this.random() * (this.config.delayJitterMs + 1)));
@@ -48,6 +49,7 @@ export class SyncService {
             };
             profile = await request(() => this.collector.profile(handle));
             await this.store.saveProfile(accountId, id, profile);
+            fallback = profile.fallback;
             // Some sources (public TikTok) limit how often clips may be listed; a manual refresh then updates the profile only.
             if (source === 'manual' && this.config.manualPostsEveryHours > 0) {
                 const last = await this.store.lastPagesAt(accountId);
@@ -70,7 +72,11 @@ export class SyncService {
             if (!latest.posts.length && (profile.postsCount ?? 0) > 0) throw new SyncError('EMPTY_VIDEO_RESPONSE', 'ช่องมีคลิปแต่บริการไม่ส่งรายการคลิปกลับมา');
             const due = mode === 'backfill' || new Date(state.cursor_due_at).getTime() <= Date.now();
             await savePage(latest);
-            if (!latest.nextCursor) {
+            fallback ??= latest.fallback;
+            // A backup source cannot continue the main source's older-clip scan; leave its cursor for the next run.
+            if (latest.fallback) {
+                // Skip the older-clip scan this run.
+            } else if (!latest.nextCursor) {
                 await this.store.cursorSaved(accountId, id, null, true, this.config.olderRefreshHours);
             } else {
                 let cursor = state.cursor ?? (due ? latest.nextCursor : null);
@@ -95,6 +101,7 @@ export class SyncService {
                 await this.store.cursorSaved(accountId, id, latestNext, false, this.config.olderRefreshHours);
             }
         }
+        if (!error && fallback) error = { code: 'FALLBACK_SOURCE', message: fallback };
         const run = await this.store.finish(accountId, id, error);
         return { skipped: false as const, run, profile };
     }

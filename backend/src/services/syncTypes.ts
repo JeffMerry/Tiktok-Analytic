@@ -3,6 +3,8 @@ export const PLATFORMS: readonly Platform[] = ['tiktok', 'youtube', 'instagram',
 
 /** Account-level counters as one platform reports them. NULL means not returned, never zero. */
 export interface AccountProfile {
+    /** Set when a backup source produced this profile; the run is then recorded as partial. */
+    fallback?: string;
     handle: string;
     platformId?: string | null;
     displayName: string | null;
@@ -31,7 +33,8 @@ export interface PostSnapshot {
     extra?: Record<string, unknown>;
 }
 
-export interface PostPage { posts: PostSnapshot[]; nextCursor: string | null }
+/** `fallback` explains that a backup source produced this page (see collectors/tiktokFallback.ts). */
+export interface PostPage { posts: PostSnapshot[]; nextCursor: string | null; fallback?: string }
 
 /** One implementation per platform: collectors/tiktok.ts, later youtube.ts, instagram.ts, facebook.ts. */
 export interface Collector {

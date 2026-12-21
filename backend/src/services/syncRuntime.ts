@@ -2,6 +2,7 @@ import db, { type DatabaseQuery } from '../config/db';
 import { DatabaseCooldown } from './cooldown';
 import { TikwmProvider } from '../collectors/tiktok';
 import { TikTokPublicCollector } from '../collectors/tiktokPublic';
+import { TikTokFallbackCollector } from '../collectors/tiktokFallback';
 import { YouTubeCollector } from '../collectors/youtube';
 import { readSyncConfig, type SyncConfig } from './syncConfig';
 import { SyncService } from './syncService';
@@ -21,11 +22,13 @@ export function youtubeConfig(base: SyncConfig): SyncConfig {
 /**
  * TIKTOK_COLLECTOR=rapidapi (default): exact counters from TikWM on RapidAPI, limited by the plan's quota.
  * TIKTOK_COLLECTOR=public: creator embed + yt-dlp, no RapidAPI; views, likes and followers are rounded.
+ * TIKTOK_PUBLIC_FALLBACK=1 (with rapidapi): use the public collector only on days RapidAPI fails.
  */
 export function tiktokCollector(env: NodeJS.ProcessEnv = process.env, query?: DatabaseQuery) {
     const choice = env.TIKTOK_COLLECTOR || 'rapidapi';
-    if (choice === 'public') return new TikTokPublicCollector(undefined, undefined, query ? new DatabaseCooldown(query, 'tiktok_public') : undefined);
-    if (choice === 'rapidapi') return new TikwmProvider();
+    const publicCollector = () => new TikTokPublicCollector(undefined, undefined, query ? new DatabaseCooldown(query, 'tiktok_public') : undefined);
+    if (choice === 'public') return publicCollector();
+    if (choice === 'rapidapi') return env.TIKTOK_PUBLIC_FALLBACK === '1' ? new TikTokFallbackCollector(new TikwmProvider(), publicCollector()) : new TikwmProvider();
     throw new Error('Invalid TIKTOK_COLLECTOR');
 }
 
