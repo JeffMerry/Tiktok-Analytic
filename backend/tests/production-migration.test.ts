@@ -4,8 +4,46 @@ import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
 import {PGlite} from '@electric-sql/pglite';
 import {applyMigrations} from '../src/services/migrations';
 import {inventory} from '../src/multiplatform/backup';
-import {applyVerifiedMigrations,readMigrationManifest} from '../src/ops/migrationVerification';
+import {applyVerifiedMigrations,assertTransactionalMigration,readMigrationManifest} from '../src/ops/migrationVerification';
 import type {DatabaseQuery} from '../src/config/db';
+
+test('the real migration chain upgrades the observed legacy ledger without changing TikTok data', async () => {
+ const source=path.join(__dirname,'../supabase/migrations');
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'analytics-migration-rehearsal-'));
+ const pg=new PGlite();
+ const query=(async(sql:string,params?:unknown[])=>params?pg.query(sql,params):(await pg.exec(sql)).at(-1)??{rows:[]}) as DatabaseQuery;
+ try {
+  const manifest=readMigrationManifest(source);
+  for(const {version} of manifest.slice(0,3)) fs.copyFileSync(path.join(source,version),path.join(directory,version));
+  await applyMigrations(query,directory);
+  await query("INSERT INTO channels(id,username) VALUES(1,'fixture'); INSERT INTO videos(id,channel_id,video_id) VALUES(1,1,'legacy'); INSERT INTO channel_daily_stats(channel_id,followers,total_likes,video_count,record_date) VALUES(1,40,100,1,'2026-12-20'); INSERT INTO video_stats(video_id,views) VALUES(1,500);");
+  const baseline=await inventory(query);
+  for(const {version} of manifest.slice(3)) fs.copyFileSync(path.join(source,version),path.join(directory,version));
+  const newTables=[
+   'workspaces','workspace_members','creators','source_policy_versions','platform_accounts','publications',
+   'content_groups','content_group_items','ingestion_runs','account_observations','publication_observations',
+   'account_sync_state','legacy_mappings','import_batches','writer_ownership','legacy_observation_revisions',
+   'provider_budgets','request_reservations','retention_checkpoints','collector_schedule_days',
+  ].map(name=>'analytics_v2.'+name);
+  const applied=await applyVerifiedMigrations(query,{baseline,directory,approvedMigrations:manifest,approvedNewTables:newTables});
+  assert.equal(applied.businessDataUnchanged,true);
+  assert.deepEqual(applied.ledgerAdded,manifest.slice(3));
+  assert.deepEqual(applied.newEmptyTables,newTables.sort());
+  assert.equal((await query("SELECT to_regclass('analytics_v2.collector_daily_publication') IS NOT NULL AS ready")).rows[0].ready,true);
+  assert.equal((await query('SELECT followers FROM channel_daily_stats')).rows[0].followers,40);
+  assert.equal((await query('SELECT views FROM video_stats')).rows[0].views,500);
+  const replay=await applyVerifiedMigrations(query,{baseline:await inventory(query),directory,approvedMigrations:manifest});
+  assert.deepEqual(replay.applied,[]);
+  const foundation=manifest[3];
+  const modified=fs.readFileSync(path.join(source,foundation.version),'utf8')+'\n-- altered content';
+  assert.throws(()=>assertTransactionalMigration(modified,foundation),/NONTRANSACTIONAL/);
+  assert.throws(()=>assertTransactionalMigration('CREATE FUNCTION test() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;'),/NONTRANSACTIONAL/);
+ } finally {
+  await pg.close();
+  for(const file of fs.readdirSync(directory)) fs.unlinkSync(path.join(directory,file));
+  fs.rmdirSync(directory);
+ }
+});
 async function fixture(){
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'verified-migration-')),pg=new PGlite();
  const query=(async(sql:string,params?:unknown[])=>params?pg.query(sql,params):(await pg.exec(sql)).at(-1)??{rows:[]}) as DatabaseQuery;
