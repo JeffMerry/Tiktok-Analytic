@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Anuphan, Manrope } from "next/font/google";
+import Link from "next/link";
 import "./globals.css";
 
 const bodyFont = Anuphan({
@@ -34,6 +35,10 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col bg-background text-foreground">
         <a href="#main-content" className="skip-link">ข้ามไปยังเนื้อหา</a>
         {process.env.NEXT_PUBLIC_DATA_MODE === "staging-v2" && <p role="status" className="border-b border-border bg-card px-4 py-2 text-center text-xs text-muted-foreground">Staging · ข้อมูลสำหรับทดสอบ · ปิดการดึงข้อมูลสด</p>}
+        {process.env.NEXT_PUBLIC_DATA_MODE === "staging-v2" && process.env.STAGING_FRONTEND_ENABLED === "true" &&
+          process.env.STAGING_COLLECTOR_FRONTEND_ENABLED === "true" && <nav aria-label="เมนู staging" className="border-b border-border bg-card px-4 text-center">
+            <Link href="/staging/platforms" className="inline-flex min-h-10 items-center text-sm text-primary hover:underline">บัญชี TikTok และ YouTube</Link>
+          </nav>}
         {children}
       </body>
     </html>

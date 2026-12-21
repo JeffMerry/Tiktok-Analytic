@@ -21,7 +21,7 @@ const compact = (value: number) => new Intl.NumberFormat("en", {
   notation: "compact", maximumFractionDigits: 1,
 }).format(value);
 
-export function FollowersChart({ points, loading = false }: { points: FollowerPoint[]; loading?: boolean }) {
+export function FollowersChart({ points, loading = false, approximate = false }: { points: FollowerPoint[]; loading?: boolean; approximate?: boolean }) {
   const [view, setView] = useState<"total" | "daily">("total");
   const cumulative = view === "total";
   const dataKey = cumulative ? "followersTotal" : "followers";
@@ -90,5 +90,6 @@ export function FollowersChart({ points, loading = false }: { points: FollowerPo
         ? "แกนตั้งแสดงยอดผู้ติดตามสะสมและอาจไม่เริ่มที่ศูนย์ วันที่ไม่มีข้อมูลเว้นเส้นว่าง"
         : "แท่งเหนือศูนย์แสดงยอดเพิ่ม ใต้ศูนย์แสดงยอดลด วันที่ขาดข้อมูลไม่แสดงแท่ง ผลต่างคำนวณจากการบันทึกแต่ละวัน"}
     </p>
+    {approximate && <p className="mt-1 text-xs text-muted-foreground">ยอดผู้ติดตามบางวันเป็นค่าปัดเศษ ผลต่างจากข้อมูลเหล่านี้จึงเป็นค่าประมาณ</p>}
   </section>;
 }

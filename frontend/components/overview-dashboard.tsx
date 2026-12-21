@@ -6,7 +6,7 @@ import { ProfileCard } from "./stats/profile-card";
 import { BaseStatCard } from "./stats/base-stat-card";
 import { TopVideosCard, TopVideoItem } from "./stats/top-videos-card";
 import { IS_STAGING_V2 } from "@/lib/config";
-import { type Metric, formatMetric, formatCompactMetric, metricRatio, sumMetrics, percentMetric, metricSign, imageSource } from "@/lib/metrics";
+import { type Metric, formatMetric, formatCompactMetric, metricInteger, metricRatio, sumMetrics, percentMetric, metricSign, imageSource } from "@/lib/metrics";
 
 interface Counters { views: Metric; likes: Metric; comments: Metric; shares: Metric; }
 interface ReportVideo { id?: string; video_id: string; caption: string | null; cover_url: string | null; duration: number | null; posted_at: string | null; latest: Counters | null; viewIncrease?: Metric; }
@@ -38,17 +38,33 @@ function mapVideo(v: ReportVideo, index: number, username: string): TopVideoItem
  date:posted?.toLocaleDateString("th-TH",{timeZone:"Asia/Bangkok",dateStyle:"medium"}) ?? "ไม่ทราบวันเผยแพร่", postedTime:posted?.toLocaleTimeString("th-TH",{timeZone:"Asia/Bangkok",hour:"2-digit",minute:"2-digit"}) ?? "—",
  views, viewsFormatted:formatCompactMetric(views), likes:formatCompactMetric(v.latest?.likes),comments:formatCompactMetric(v.latest?.comments),shares:formatCompactMetric(v.latest?.shares),engagementRate:er === "—" ? er : `${er}%` };
 }
-export function OverviewDashboard({ data, selectedPeriod, onPeriodChange, onRefresh, isRefreshing, refreshSuccess, isLoading = false }: {
+export function OverviewDashboard({ data, selectedPeriod, onPeriodChange, onRefresh, isRefreshing, refreshSuccess, isLoading = false, showPartialFollowers = false }: {
  data: OverviewReport; selectedPeriod: string; onPeriodChange:(p:string)=>void; onRefresh:()=>void; isRefreshing:boolean; refreshSuccess:boolean; isLoading?: boolean;
+ showPartialFollowers?: boolean;
 }) {
  const [ranking,setRanking] = useState<"published"|"gainers">("published");
  const {profile,period,previous,cohort,comparison} = data;
  const compared = `เทียบ ${range(previous)}`;
  const comparisonLabel = (c: Comparison) => c.previous === null ? "ช่วงก่อนหน้ามีข้อมูลไม่พอสำหรับเปรียบเทียบ" : `ช่วงก่อน: ${num(c.previous)}${c.percent===null ? " • ไม่คำนวณ % เมื่อฐานไม่เป็นบวก" : ""}`;
+ const snapshots = showPartialFollowers && period.followers === null
+   ? data.daily.filter(point => metricInteger(point.followersTotal) !== null) : [];
+ const first = snapshots[0];
+ const last = snapshots.at(-1);
+ const startingTotal = metricInteger(first?.followersTotal);
+ const endingTotal = metricInteger(last?.followersTotal);
+ const firstDayChange = first && first.date === period.start ? metricInteger(first.followers) : null;
+ const actualStart = firstDayChange !== null ? period.baseline : first?.date;
+ const partialFollowers = startingTotal !== null && endingTotal !== null && actualStart && last && actualStart < last.date
+   ? { value: (endingTotal - startingTotal + (firstDayChange ?? BigInt(0))).toString(), start: actualStart, end: last.date }
+   : null;
+ const followerNote = partialFollowers
+   ? `เทียบยอด ${range(partialFollowers)} · ข้อมูลยังไม่ครบช่วงที่เลือก`
+   : showPartialFollowers && period.followers === null ? "ยังไม่มีข้อมูลต้นและปลายช่วงพอคำนวณ" : comparisonLabel(comparison.followers);
  return <div className="space-y-6">
    <ProfileCard {...profile} videoCount={profile.videoCount} avatarUrl={imageSource(profile.avatarUrl)} selectedPeriod={selectedPeriod} onPeriodChange={onPeriodChange} onRefresh={onRefresh} isRefreshing={isRefreshing} refreshDisabled={isLoading} refreshSuccess={refreshSuccess} refreshLabel={IS_STAGING_V2 ? "โหลดข้อมูลอีกครั้ง" : undefined}/>
    <section aria-label="สถานะช่องปัจจุบัน" className="flex flex-wrap gap-x-7 gap-y-2 border-b border-border pb-5 text-xs text-muted-foreground">
      <span>ยอดสะสมล่าสุดของช่อง</span><span>ผู้ติดตาม <strong className="text-foreground">{num(profile.followers)}</strong></span><span>ไลก์ <strong className="text-foreground">{num(profile.likes)}</strong></span><span>คลิป <strong className="text-foreground">{num(profile.videoCount)}</strong></span>
+     {showPartialFollowers && profile.recordedDate && <span>บันทึกล่าสุด {date(profile.recordedDate)}</span>}
    </section>
    <section aria-labelledby="report-period-heading" className="space-y-4">
    <div className="flex flex-wrap items-start justify-between gap-2">
@@ -56,7 +72,8 @@ export function OverviewDashboard({ data, selectedPeriod, onPeriodChange, onRefr
      <p role="status" className="min-h-5 text-sm text-muted-foreground">{isLoading ? `กำลังโหลดรายงาน ${Number.parseInt(selectedPeriod, 10)} วัน…` : ""}</p>
    </div>
    <div className="metric-strip">
-     <BaseStatCard loading={isLoading} title="ผู้ติดตามเพิ่มสุทธิ" value={num(period.followers)} change={comparison.followers.percent} comparisonText={comparisonLabel(comparison.followers)}/>
+     <BaseStatCard loading={isLoading} title={partialFollowers ? "ผู้ติดตามเพิ่มสุทธิที่วัดได้" : "ผู้ติดตามเพิ่มสุทธิ"}
+       value={num(partialFollowers?.value ?? period.followers)} change={comparison.followers.percent} comparisonText={followerNote}/>
      <BaseStatCard loading={isLoading} title="ยอดวิวเพิ่ม" value={num(period.views)} change={comparison.views.percent} comparisonText={comparisonLabel(comparison.views)}/>
      <BaseStatCard loading={isLoading} title="คลิปที่เผยแพร่และติดตาม" value={num(period.published)} change={comparison.published.percent} comparisonText={comparisonLabel(comparison.published)}/>
      <BaseStatCard loading={isLoading} title="ER จากยอดที่เพิ่ม" value={percentMetric(period.engagement)} showChange={false} comparisonText={comparison.engagement.difference===null ? "ข้อมูลยังไม่พอเทียบช่วงก่อน" : `${metricSign(comparison.engagement.difference)>0?"+":""}${formatMetric(comparison.engagement.difference,2)} จุดเปอร์เซ็นต์จากช่วงก่อน`}/>
