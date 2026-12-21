@@ -14,7 +14,13 @@ import { DashboardPlatformSwitch } from "@/components/dashboard-platform-switch"
 
 const STATUS_UNAVAILABLE_NOTICE = "อ่านสถานะการอัปเดตไม่ได้ ข้อมูลรายงานยังแสดงได้ตามปกติ";
 
-export function TikTokDashboard({ collectorPreview = false }: { collectorPreview?: boolean }) {
+export function TikTokDashboard({ collectorPreview = false, analyticsPreview = false, youtubePreview = false }: {
+  collectorPreview?: boolean;
+  analyticsPreview?: boolean;
+  youtubePreview?: boolean;
+}) {
+  const syncStatusUrl = analyticsPreview ? "/api/analytics-preview/sync" : `${API_BASE_URL}/sync/jjayallday`;
+  const canRequestSync = !analyticsPreview && !IS_STAGING_V2;
   const [data, setData] = useState<OverviewReport | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -32,7 +38,7 @@ export function TikTokDashboard({ collectorPreview = false }: { collectorPreview
   const fetchAnalytics = useCallback(async (isManualRefresh = false, signal?: AbortSignal) => {
     const currentRequest = ++requestId.current;
     try {
-      if (isManualRefresh && !IS_STAGING_V2) {
+      if (isManualRefresh && canRequestSync) {
         if (!canSendAdminToken(API_BASE_URL, window.location.origin)) throw new Error("ต้องตั้งค่าเว็บไซต์และ API เป็น HTTPS ก่อนส่งรหัสผู้ดูแล");
         setIsRefreshing(true);
       } else {
@@ -42,7 +48,7 @@ export function TikTokDashboard({ collectorPreview = false }: { collectorPreview
 
       // หากเป็นการรีเฟรชข้อมูลแบบกดเอง (Manual Refresh)
       // ให้สั่งยิง API สแครปข้อมูลสดล่าสุดจาก TikTok เข้า Database ก่อน
-      if (isManualRefresh && !IS_STAGING_V2) {
+      if (isManualRefresh && canRequestSync) {
         setRefreshSuccess(false);
         setSyncNotice(null);
         try {
@@ -64,9 +70,10 @@ export function TikTokDashboard({ collectorPreview = false }: { collectorPreview
         }
       }
       const days = Number.parseInt(selectedPeriod, 10);
+      const overviewUrl = analyticsPreview ? "/api/analytics-preview/overview" : `${API_BASE_URL}/analytics/overview/jjayallday`;
       const [channelRes, statusResult] = await Promise.all([
-        fetch(`${API_BASE_URL}/analytics/overview/jjayallday?days=${days}`, { signal }),
-        fetch(`${API_BASE_URL}/sync/jjayallday`, { signal })
+        fetch(`${overviewUrl}?days=${days}`, { signal }),
+        fetch(syncStatusUrl, { signal })
           .then(response => response.ok ? response.json() : null).catch(() => null),
       ]);
       const channelResult = await channelRes.json();
@@ -96,7 +103,7 @@ export function TikTokDashboard({ collectorPreview = false }: { collectorPreview
         setIsRefreshing(false);
       }
     }
-  }, [selectedPeriod]);
+  }, [analyticsPreview, canRequestSync, selectedPeriod, syncStatusUrl]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -113,7 +120,7 @@ export function TikTokDashboard({ collectorPreview = false }: { collectorPreview
     const lastFinishedAt = syncStatus?.latestRun?.finished_at ?? null;
     const timer = setInterval(async () => {
       try {
-        const response = await fetch(`${API_BASE_URL}/sync/jjayallday`, { signal: controller.signal });
+        const response = await fetch(syncStatusUrl, { signal: controller.signal });
         if (!response.ok) return;
         const result: { data: ChannelSyncStatus } = await response.json();
         if (controller.signal.aborted) return;
@@ -122,7 +129,7 @@ export function TikTokDashboard({ collectorPreview = false }: { collectorPreview
       } catch { /* Preserve the last known status during a temporary connection failure. */ }
     }, wasRunning ? 3000 : 30000);
     return () => { controller.abort(); clearInterval(timer); };
-  }, [syncStatus?.running, syncStatus?.latestRun?.finished_at, fetchAnalytics]);
+  }, [syncStatus?.running, syncStatus?.latestRun?.finished_at, fetchAnalytics, syncStatusUrl]);
 
   const handlePeriodChange = (period: string) => {
     if (period === selectedPeriod) return;
@@ -136,7 +143,7 @@ export function TikTokDashboard({ collectorPreview = false }: { collectorPreview
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Topbar */}
-        <Topbar rightContent={collectorPreview ? <DashboardPlatformSwitch selected="tiktok" /> : undefined}>
+        <Topbar rightContent={collectorPreview || youtubePreview ? <DashboardPlatformSwitch selected="tiktok" /> : undefined}>
           <div>
             <h1 className="page-title">
               ภาพรวมช่อง
@@ -159,7 +166,7 @@ export function TikTokDashboard({ collectorPreview = false }: { collectorPreview
               <OverviewDashboard data={data} selectedPeriod={selectedPeriod} onPeriodChange={handlePeriodChange}
                 isLoading={loading} isRefreshing={isRefreshing || syncStatus?.running === true} refreshSuccess={refreshSuccess}
                 showPartialFollowers={collectorPreview}
-                onRefresh={() => IS_STAGING_V2 ? void fetchAnalytics(false) : adminToken.current ? void fetchAnalytics(true) : setAuthorizeOpen(true)} />
+                onRefresh={() => !canRequestSync ? void fetchAnalytics(false) : adminToken.current ? void fetchAnalytics(true) : setAuthorizeOpen(true)} />
               <SyncStatusCard status={syncStatus} />
               {hasAdminToken && <button type="button" onClick={() => { adminToken.current = ""; setHasAdminToken(false); }} className="text-xs text-muted-foreground">ล้างรหัสผู้ดูแลจากแท็บนี้</button>}
             </div>
