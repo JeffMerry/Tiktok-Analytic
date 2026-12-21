@@ -1,5 +1,6 @@
 import db, { type DatabaseQuery } from '../config/db';
 import { DatabaseCooldown } from './cooldown';
+import { CoverStore, SupabaseBucket } from './coverStore';
 import { TikwmProvider } from '../collectors/tiktok';
 import { TikTokPublicCollector } from '../collectors/tiktokPublic';
 import { TikTokFallbackCollector } from '../collectors/tiktokFallback';
@@ -55,6 +56,13 @@ export const syncServices: Partial<Record<Platform, SyncService>> = {
         ? { youtube: new SyncService(new SyncStore(db, 'youtube'), new YouTubeCollector(process.env.YOUTUBE_API_KEY), youtubeConfig(config)) }
         : {}),
 };
+
+/** Copies TikTok covers into Supabase Storage after the daily sync; off unless SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are set. */
+export function coverStoreFromEnv(env: NodeJS.ProcessEnv = process.env, query: DatabaseQuery = db.query) {
+    if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return null;
+    return new CoverStore(query, new SupabaseBucket(env.SUPABASE_URL.replace(/\/+$/, ''), env.SUPABASE_SERVICE_ROLE_KEY, env.COVER_BUCKET || 'covers'));
+}
+export const coverStore = coverStoreFromEnv();
 
 /** The TikTok service behind the original /api/track and /api/sync routes. */
 export const syncService = syncServices.tiktok!;

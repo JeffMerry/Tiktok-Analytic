@@ -38,7 +38,7 @@ router.get('/channel/:username', async (req: Request, res: Response) => {
 
         const channelQuery = `
             SELECT
-                c.id, c.handle AS username, c.display_name, c.avatar_url, c.is_verified,
+                c.id, c.handle AS username, c.display_name, COALESCE(c.stored_avatar_url, c.avatar_url) AS avatar_url, c.is_verified,
                 ds.followers, ds.likes as likes_count, ds.posts_count AS video_count, ds.date AS record_date
             FROM social.accounts c
             LEFT JOIN social.account_snapshots ds ON c.id = ds.account_id
@@ -86,7 +86,7 @@ router.get('/channel/:username', async (req: Request, res: Response) => {
             SELECT 
                 v.platform_post_id as tiktok_video_id, 
                 v.caption, 
-                v.thumbnail_url AS cover_url, 
+                COALESCE(v.stored_cover_url, v.thumbnail_url) AS cover_url, 
                 COALESCE(vs.views, 0) as views_count, 
                 COALESCE(vs.likes, 0) as likes_count, 
                 COALESCE(ROUND(
@@ -191,7 +191,7 @@ router.get('/videos/:username', async (req: Request, res: Response) => {
             SELECT 
                 v.platform_post_id as tiktok_video_id, 
                 v.caption, 
-                v.thumbnail_url AS cover_url, 
+                COALESCE(v.stored_cover_url, v.thumbnail_url) AS cover_url, 
                 v.duration_sec AS duration, 
                 COALESCE(vs.views, 0) as views_count, 
                 COALESCE(vs.likes, 0) as likes_count, 
@@ -505,7 +505,7 @@ router.get('/calendar/:username', async (req: Request, res:Response) => {
                 v.id,
                 v.platform_post_id AS video_id,
                 v.caption,
-                v.thumbnail_url AS cover_url,
+                COALESCE(v.stored_cover_url, v.thumbnail_url) AS cover_url,
                 v.duration_sec AS duration,
                 v.published_at AS posted_at,
                 EXTRACT(DAY FROM (v.published_at AT TIME ZONE 'Asia/Bangkok'))::int AS post_day,

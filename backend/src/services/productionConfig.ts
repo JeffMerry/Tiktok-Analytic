@@ -14,6 +14,10 @@ export function productionUrl(value: string | undefined, label: string) {
 export function validateProductionConfig(env: NodeJS.ProcessEnv = process.env) {
     const publicTikTok = env.TIKTOK_COLLECTOR === 'public';
     if (env.TIKTOK_COLLECTOR && !['public', 'rapidapi'].includes(env.TIKTOK_COLLECTOR)) throw new Error('Invalid TIKTOK_COLLECTOR');
+    if (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_URL) {
+        if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set together');
+        productionUrl(env.SUPABASE_URL, 'SUPABASE_URL');
+    }
     if (env.TIKTOK_PUBLIC_FALLBACK && !['0', '1'].includes(env.TIKTOK_PUBLIC_FALLBACK)) throw new Error('Invalid TIKTOK_PUBLIC_FALLBACK');
     const required = ['DATABASE_URL', 'ALLOWED_ORIGINS', 'SYNC_SCHEDULER_MODE', 'TRUST_PROXY_HOPS', ...(publicTikTok ? [] : ['RAPIDAPI_KEY', 'RAPIDAPI_HOST'])];
     for (const key of required) {

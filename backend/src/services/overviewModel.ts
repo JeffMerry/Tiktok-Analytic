@@ -96,7 +96,7 @@ export function buildOverview(history: ChannelDay[], videos: OverviewVideo[], da
 
 export async function getOverview(username: string, days: number, query: DatabaseQuery, now = new Date()) {
     const today = reportingDate(now);
-    const profileResult = await query(`SELECT c.id, c.handle AS username, c.display_name, c.avatar_url, c.is_verified,
+    const profileResult = await query(`SELECT c.id, c.handle AS username, c.display_name, COALESCE(c.stored_avatar_url, c.avatar_url) AS avatar_url, c.is_verified,
         d.followers, d.likes AS total_likes, d.posts_count AS video_count, d.date::text AS record_date, d.fetched_at
         FROM social.accounts c LEFT JOIN LATERAL (SELECT * FROM social.account_snapshots WHERE account_id=c.id
         ORDER BY date DESC LIMIT 1) d ON true WHERE c.platform='tiktok' AND c.handle=$1`, [username]);
@@ -106,7 +106,7 @@ export async function getOverview(username: string, days: number, query: Databas
     const historyResult = await query<ChannelDay>(`SELECT date::text AS record_date, followers, likes AS total_likes, posts_count AS video_count
         FROM social.account_snapshots WHERE account_id=$1 AND date BETWEEN $2::date AND $3::date ORDER BY date`, [profile.id, dates[0], dates[2]]);
     // Snapshots taken before a post was published are ignored.
-    const videosResult = await query(`SELECT v.id,v.platform_post_id AS video_id,v.caption,v.thumbnail_url AS cover_url,v.duration_sec AS duration,
+    const videosResult = await query(`SELECT v.id,v.platform_post_id AS video_id,v.caption,COALESCE(v.stored_cover_url, v.thumbnail_url) AS cover_url,v.duration_sec AS duration,
         v.published_at AS posted_at, (v.published_at AT TIME ZONE 'Asia/Bangkok')::date::text AS posted_date,
         row_to_json(latest) AS latest, snapshots.values AS snapshots
         FROM social.posts v

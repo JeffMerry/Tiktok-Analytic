@@ -39,7 +39,7 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
         const t = target(req, res);
         if (!t) return;
         try {
-            const account = await query<{ id: number }>(`SELECT id, platform, handle, platform_id, display_name, avatar_url, is_verified
+            const account = await query<{ id: number }>(`SELECT id, platform, handle, platform_id, display_name, COALESCE(stored_avatar_url, avatar_url) AS avatar_url, is_verified
                 FROM social.accounts WHERE platform=$1 AND handle=$2`, [t.platform, t.handle]);
             const row = account.rows[0];
             if (!row) { res.status(404).json({ status: 'Error', message: 'ไม่พบบัญชีในระบบ' }); return; }
@@ -74,7 +74,7 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
             const filter = `p.account_id=$1 AND ($2::timestamptz IS NULL OR p.last_seen_at > $2)`;
             const total = await query<{ count: number }>(`SELECT COUNT(*)::int AS count FROM social.posts p WHERE ${filter}`, [account.rows[0].id, t.since]);
             // The latest snapshot of each post; posts with no snapshot inside retention still list with NULL counters.
-            const rows = await query(`SELECT p.platform_post_id AS post_id, p.format, p.caption, p.url, p.thumbnail_url, p.duration_sec,
+            const rows = await query(`SELECT p.platform_post_id AS post_id, p.format, p.caption, p.url, COALESCE(p.stored_cover_url, p.thumbnail_url) AS thumbnail_url, p.duration_sec,
                     p.published_at, (p.published_at AT TIME ZONE 'Asia/Bangkok')::date::text AS published_date,
                     s.date::text AS record_date, s.fetched_at, s.views, s.likes, s.comments, s.shares, s.saves
                 FROM social.posts p
