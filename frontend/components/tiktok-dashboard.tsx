@@ -14,10 +14,10 @@ import { DashboardPlatformSwitch } from "@/components/dashboard-platform-switch"
 
 const STATUS_UNAVAILABLE_NOTICE = "อ่านสถานะการอัปเดตไม่ได้ ข้อมูลรายงานยังแสดงได้ตามปกติ";
 
-export function TikTokDashboard({ collectorPreview = false, analyticsPreview = false, youtubePreview = false }: {
+export function TikTokDashboard({ collectorPreview = false, analyticsPreview = false, showYouTubeSwitch = false }: {
   collectorPreview?: boolean;
   analyticsPreview?: boolean;
-  youtubePreview?: boolean;
+  showYouTubeSwitch?: boolean;
 }) {
   const syncStatusUrl = analyticsPreview ? "/api/analytics-preview/sync" : `${API_BASE_URL}/sync/jjayallday`;
   const canRequestSync = !analyticsPreview && !IS_STAGING_V2;
@@ -143,7 +143,7 @@ export function TikTokDashboard({ collectorPreview = false, analyticsPreview = f
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Topbar */}
-        <Topbar rightContent={collectorPreview || youtubePreview ? <DashboardPlatformSwitch selected="tiktok" /> : undefined}>
+        <Topbar rightContent={collectorPreview || showYouTubeSwitch ? <DashboardPlatformSwitch selected="tiktok" /> : undefined}>
           <div>
             <h1 className="page-title">
               ภาพรวมช่อง

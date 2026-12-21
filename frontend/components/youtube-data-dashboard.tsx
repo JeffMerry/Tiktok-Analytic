@@ -3,7 +3,7 @@ import { Pool } from "pg";
 import { DashboardPlatformSwitch } from "@/components/dashboard-platform-switch";
 import { Sidebar } from "@/components/sidebar";
 import { Topbar } from "@/components/topbar";
-import { isAnalyticsPreview } from "@/lib/analytics-preview";
+import { isAnalyticsPreview, isYouTubeProductionEnabled } from "@/lib/analytics-preview";
 
 type Snapshot = {
   video_id: string; title: string | null; published_date: string | null; record_date: string;
@@ -16,14 +16,17 @@ const numberFormat = new Intl.NumberFormat("th-TH");
 const count = (value: string | null) => value === null ? "—" : numberFormat.format(BigInt(value));
 
 async function readPage(page: number): Promise<Snapshot[]> {
-  if (!isAnalyticsPreview()) throw new Error("Analytics Preview unavailable");
+  const production = isYouTubeProductionEnabled();
+  if (!production && !isAnalyticsPreview()) throw new Error("YouTube dashboard unavailable");
   if (!pool) {
-    const url = new URL(process.env.YOUTUBE_PREVIEW_READER_URL ?? "");
-    const ca = Buffer.from(process.env.YOUTUBE_PREVIEW_READER_CA ?? "", "base64").toString("utf8");
+    const url = new URL((production ? process.env.YOUTUBE_PRODUCTION_READER_URL : process.env.YOUTUBE_PREVIEW_READER_URL) ?? "");
+    const encodedCa = production ? process.env.YOUTUBE_PRODUCTION_READER_CA : process.env.YOUTUBE_PREVIEW_READER_CA;
+    const ca = Buffer.from(encodedCa ?? "", "base64").toString("utf8");
+    const expectedRole = production ? "youtube_snapshot_production" : "youtube_snapshot_preview";
     if (url.protocol !== "postgresql:" || !/^[a-z0-9.-]+(?:\.supabase\.co|\.pooler\.supabase\.com)$/.test(url.hostname) ||
-        !/^youtube_snapshot_preview(?:\.[a-z0-9]+)?$/.test(url.username) || url.pathname !== "/postgres" ||
+        !new RegExp(`^${expectedRole}(?:\\.[a-z0-9]+)?$`).test(url.username) || url.pathname !== "/postgres" ||
         !url.password || url.search || url.hash || !ca.includes("-----BEGIN CERTIFICATE-----")) {
-      throw new Error("Analytics Preview reader configuration invalid");
+      throw new Error("YouTube reader configuration invalid");
     }
     pool = new Pool({ host: url.hostname, port: Number(url.port || 5432), user: url.username,
       password: decodeURIComponent(url.password), database: "postgres",
@@ -38,7 +41,7 @@ async function readPage(page: number): Promise<Snapshot[]> {
   return rows;
 }
 
-export async function YouTubeDataPreview({ page }: { page: number }) {
+export async function YouTubeDataDashboard({ page }: { page: number }) {
   const snapshots = await readPage(page).catch(() => null);
   const pageHref = (value: number) => "/?platform=youtube&page=" + value;
   return <div className="flex min-h-svh bg-background">

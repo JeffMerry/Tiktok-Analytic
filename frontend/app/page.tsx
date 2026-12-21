@@ -1,19 +1,22 @@
 import { headers } from "next/headers";
 import { TikTokDashboard } from "@/components/tiktok-dashboard";
 import { YouTubeDashboard } from "@/components/youtube-dashboard";
-import { YouTubeDataPreview } from "@/components/youtube-data-preview";
-import { isAnalyticsPreview } from "@/lib/analytics-preview";
+import { YouTubeDataDashboard } from "@/components/youtube-data-dashboard";
+import { isAnalyticsPreview, isYouTubeProductionEnabled } from "@/lib/analytics-preview";
 
 export default async function Page({ searchParams }: {
   searchParams: Promise<{ platform?: string; account?: string; days?: string; ranking?: string; page?: string }>;
 }) {
-  if (isAnalyticsPreview()) {
-    const youtubePreview = Boolean(process.env.YOUTUBE_PREVIEW_READER_URL && process.env.YOUTUBE_PREVIEW_READER_CA);
+  const analyticsPreview = isAnalyticsPreview();
+  const youtubeProduction = isYouTubeProductionEnabled();
+  if (analyticsPreview || youtubeProduction) {
+    const showYouTubeSwitch = youtubeProduction ||
+      Boolean(process.env.YOUTUBE_PREVIEW_READER_URL && process.env.YOUTUBE_PREVIEW_READER_CA);
     const params = await searchParams;
     const page = /^\d{1,3}$/.test(params.page ?? "") ? Math.max(1, Number(params.page)) : 1;
-    return youtubePreview && params.platform === "youtube"
-      ? <YouTubeDataPreview page={page} />
-      : <TikTokDashboard analyticsPreview youtubePreview={youtubePreview} />;
+    return showYouTubeSwitch && params.platform === "youtube"
+      ? <YouTubeDataDashboard page={page} />
+      : <TikTokDashboard analyticsPreview={analyticsPreview} showYouTubeSwitch={showYouTubeSwitch} />;
   }
   if (process.env.NEXT_PUBLIC_DATA_MODE !== "staging-v2" || process.env.STAGING_FRONTEND_ENABLED !== "true" ||
       process.env.STAGING_COLLECTOR_FRONTEND_ENABLED !== "true") return <TikTokDashboard />;
