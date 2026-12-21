@@ -1,17 +1,20 @@
 import type { Metadata } from "next";
-import { Anuphan, Manrope } from "next/font/google";
+import localFont from "next/font/local";
 import Link from "next/link";
 import "./globals.css";
 
-const bodyFont = Anuphan({
+const bodyFont = localFont({
+  src: "./fonts/anuphan.ttf",
+  weight: "100 700",
   variable: "--font-body",
-  subsets: ["thai", "latin"],
   display: "swap",
 });
 
-const displayFont = Manrope({
+const displayFont = localFont({
+  src: "./fonts/manrope.ttf",
+  weight: "200 800",
   variable: "--font-manrope",
-  subsets: ["latin"],
+  display: "swap",
 });
 
 export const metadata: Metadata = {
