@@ -20,7 +20,8 @@ const RUN_COLUMNS = `r.id, a.handle AS username, r.source, r.mode, r.status, r.r
 
 /** Durable sync state for the accounts of one platform in the social schema. */
 export class SyncStore {
-    constructor(private db: Database, readonly platform: Platform) {}
+    /** leaseMinutes must outlast the slowest single upstream call (Apify actors can take a few minutes). */
+    constructor(private db: Database, readonly platform: Platform, private leaseMinutes = 2) {}
 
     async acquire(handle: string, source: SyncSource, mode: SyncMode) {
         return this.db.transaction(async query => {
@@ -32,11 +33,11 @@ export class SyncStore {
             const account = (await query<{ id: number }>(`SELECT id FROM social.accounts WHERE platform=$1 AND handle=$2`, [this.platform, handle])).rows[0];
             const state = await query<SyncState>(`
                 INSERT INTO social.sync_state(account_id,active_run_id,lease_expires_at)
-                VALUES($1,$2,clock_timestamp()+INTERVAL '2 minutes')
-                ON CONFLICT(account_id) DO UPDATE SET active_run_id=$2,lease_expires_at=clock_timestamp()+INTERVAL '2 minutes'
+                VALUES($1,$2,clock_timestamp()+($4::int * INTERVAL '1 minute'))
+                ON CONFLICT(account_id) DO UPDATE SET active_run_id=$2,lease_expires_at=clock_timestamp()+($4::int * INTERVAL '1 minute')
                 WHERE (social.sync_state.active_run_id IS NULL OR social.sync_state.lease_expires_at <= clock_timestamp())
                   AND ($3::date IS NULL OR social.sync_state.last_daily_date IS DISTINCT FROM $3::date)
-                RETURNING *`, [account.id, id, dailyDate]);
+                RETURNING *`, [account.id, id, dailyDate, this.leaseMinutes]);
             if (!state.rows.length) {
                 const existing = await query<{ last_daily_date: string | null }>(`SELECT last_daily_date::text FROM social.sync_state WHERE account_id=$1`, [account.id]);
                 if (dailyDate && existing.rows[0]?.last_daily_date === dailyDate) return null;
@@ -54,8 +55,8 @@ export class SyncStore {
     /** Every write first proves this run still owns the account's lease, inside the same transaction. */
     private async leased<T>(accountId: number, runId: string, work: (query: DatabaseQuery) => Promise<T>): Promise<T> {
         return this.db.transaction(async query => {
-            const lease = await query(`UPDATE social.sync_state SET lease_expires_at=clock_timestamp()+INTERVAL '2 minutes'
-                WHERE account_id=$1 AND active_run_id=$2 AND lease_expires_at>clock_timestamp() RETURNING account_id`, [accountId, runId]);
+            const lease = await query(`UPDATE social.sync_state SET lease_expires_at=clock_timestamp()+($3::int * INTERVAL '1 minute')
+                WHERE account_id=$1 AND active_run_id=$2 AND lease_expires_at>clock_timestamp() RETURNING account_id`, [accountId, runId, this.leaseMinutes]);
             if (!lease.rows.length) throw new LeaseLostError();
             return work(query);
         });
@@ -67,7 +68,7 @@ export class SyncStore {
 
     async saveProfile(accountId: number, runId: string, profile: AccountProfile) {
         await this.leased(accountId, runId, async query => {
-            await query(`UPDATE social.accounts SET display_name=$2,avatar_url=$3,is_verified=$4,platform_id=COALESCE($5,platform_id) WHERE id=$1`,
+            await query(`UPDATE social.accounts SET display_name=COALESCE($2,display_name),avatar_url=COALESCE($3,avatar_url),is_verified=$4,platform_id=COALESCE($5,platform_id) WHERE id=$1`,
                 [accountId, profile.displayName, profile.avatarUrl, profile.isVerified, profile.platformId ?? null]);
             await query(`INSERT INTO social.account_snapshots(account_id,date,fetched_at,followers,likes,views,posts_count,extra)
                 VALUES($1,$2,clock_timestamp(),$3,$4,$5,$6,$7)

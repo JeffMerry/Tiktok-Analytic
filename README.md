@@ -45,6 +45,17 @@
    - `POST /api/track/:platform/:handle` (ต้องใช้ `SYNC_API_TOKEN`) สั่งอัปเดตทันที และ `GET /api/sync/:platform/:handle` ดูสถานะ
 3. `frontend/components/youtube-data-dashboard.tsx` อ่าน API นี้ แท็บ YouTube แสดงเมื่อตั้ง `YOUTUBE_HANDLE` (เช่น `jjayallday`) ใน frontend
 
+**Instagram และ Facebook**
+1. `collectors/instagram.ts` และ `collectors/facebook.ts` ดึงข้อมูลสาธารณะผ่าน actor ของ Apify (`collectors/apify.ts`) ไม่ใช้ token ของบัญชี IG หรือ Facebook
+   - เปิดเมื่อตั้ง `APIFY_TOKEN` ใน backend ถ้าไม่ตั้งจะไม่ sync
+   - Instagram: `apify/instagram-profile-scraper` สำหรับผู้ติดตามและจำนวนโพสต์, `apify/instagram-post-scraper` สำหรับโพสต์ล่าสุด `APIFY_INSTAGRAM_POSTS` โพสต์ (ค่าเริ่มต้น 12) ยอดวิวคือ `videoPlayCount` ไลก์ที่ถูกซ่อนเป็น `null`
+   - Facebook: ผู้ติดตามอ่านจากหน้าเพจสาธารณะเอง (ฟรี เลขจริง), โพสต์ล่าสุด `APIFY_FACEBOOK_POSTS` โพสต์ (ค่าเริ่มต้น 6) ผ่าน `apify/facebook-posts-scraper` handle ของเพจแบบใหม่คือรหัสตัวเลข (เช่น `61556256427964`) ถ้าอ่านหน้าเพจไม่ได้ วันนั้นผู้ติดตามเป็น `null` และ run เป็น partial แต่โพสต์ยังบันทึก
+   - sync วันละครั้งพร้อม TikTok ไม่ไล่หน้าเก่า และการกดอัปเดตเองภายใน 6 ชั่วโมงหลังรอบที่แล้วอัปเดตเฉพาะโปรไฟล์ เพื่อประหยัดเครดิต
+   - ก่อนเรียก actor ทุกครั้งจะเช็กการใช้เครดิตของรอบบิล ถ้าเหลือไม่พอ (งบ `APIFY_MONTHLY_BUDGET_USD` หรือ limit ของแพ็กเกจ ลบ `APIFY_RESERVE_USD` ค่าเริ่มต้น 0.10) run จะ fail ด้วย `BUDGET_EXHAUSTED` และแต่ละ run ตั้ง `maxTotalChargeUsd` ไว้
+   - ราคาแพ็กเกจฟรี (ธ.ค. 2026): โปรไฟล์ IG $0.0026, โพสต์ IG $0.0027, โพสต์ FB $0.005 ค่า sync รายวันตามค่าเริ่มต้นประมาณ $1.80 ต่อเดือน
+   - การ scrape ขัดกับข้อตกลงของ Meta และ actor อาจหยุดทำงานเมื่อ Meta เปลี่ยนระบบ
+2. โพสต์ย้อนหลังนำเข้าจาก dataset ที่ดาวน์โหลดจาก Apify: `npm run import:apify -- <instagram|facebook> <handle> <dataset.json>` บันทึกเป็น backfill run หนึ่งรอบ และสร้างบัญชีถ้ายังไม่มี snapshot ของโพสต์ลงวันที่นำเข้า จึงควรนำเข้าวันเดียวกับที่ดึง
+
 ไฟล์ migration ใน `backend/supabase/migrations` ห้ามแก้หรือลบ เพราะ production ตรวจ checksum ของทุกไฟล์
 
 A Next.js dashboard backed by Express and PostgreSQL (Supabase). The current UI follows `@jjayallday`. Profile and video measurements come from TikWM via RapidAPI.

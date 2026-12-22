@@ -1,5 +1,6 @@
 import { readSecurityConfig } from './security';
 import { readSyncConfig } from './syncConfig';
+import { apifySettings } from './apifySettings';
 
 export function productionUrl(value: string | undefined, label: string) {
     if (!value) throw new Error(`Missing ${label}`);
@@ -33,5 +34,8 @@ export function validateProductionConfig(env: NodeJS.ProcessEnv = process.env) {
     for (const origin of config.allowedOrigins) productionUrl(origin, 'ALLOWED_ORIGINS');
     // Optional: without it the YouTube collector is off and YouTube pages show the last stored data until it expires.
     if (env.YOUTUBE_API_KEY && !/^[A-Za-z0-9_-]{20,100}$/.test(env.YOUTUBE_API_KEY)) throw new Error('Invalid YOUTUBE_API_KEY');
+    // Optional: without it Instagram and Facebook are not synced.
+    if (env.APIFY_TOKEN && !/^apify_api_[A-Za-z0-9]{20,80}$/.test(env.APIFY_TOKEN)) throw new Error('Invalid APIFY_TOKEN');
+    apifySettings(env);
     return { publicApiUrl: api.toString().replace(/\/$/, ''), allowedOrigins: config.allowedOrigins, schedulerMode: sync.schedulerMode };
 }

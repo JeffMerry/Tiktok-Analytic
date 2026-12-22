@@ -5,7 +5,12 @@ import { TikwmProvider } from '../collectors/tiktok';
 import { TikTokPublicCollector } from '../collectors/tiktokPublic';
 import { TikTokFallbackCollector } from '../collectors/tiktokFallback';
 import { YouTubeCollector } from '../collectors/youtube';
+import { ApifyClient } from '../collectors/apify';
+import { InstagramCollector } from '../collectors/instagram';
+import { FacebookCollector } from '../collectors/facebook';
 import { readSyncConfig, type SyncConfig } from './syncConfig';
+import { apifySettings } from './apifySettings';
+export { apifySettings };
 import { SyncService } from './syncService';
 import { SyncStore } from './syncStore';
 import type { Platform } from './syncTypes';
@@ -48,13 +53,32 @@ export function tiktokPublicConfig(base: SyncConfig, env: NodeJS.ProcessEnv = pr
         startJitterMinutes: env.SYNC_START_JITTER_MINUTES === undefined ? 60 : base.startJitterMinutes };
 }
 
-/** One SyncService per platform that has a collector. Instagram and Facebook are added here later. */
+/**
+ * Instagram and Facebook through Apify: profile and newest posts once a day, no older-page scan
+ * (older posts come from `npm run import:apify`). A lease of 8 minutes outlasts one actor run.
+ */
+export function apifyConfig(base: SyncConfig): SyncConfig {
+    return { ...base, olderPages: 0, backfillPages: 0, delayMs: 0, olderRefreshHours: 24, manualPostsEveryHours: 6 };
+}
+
+function apifyServices(env: NodeJS.ProcessEnv): Partial<Record<Platform, SyncService>> {
+    if (!env.APIFY_TOKEN) return {};
+    const settings = apifySettings(env);
+    const apify = new ApifyClient(env.APIFY_TOKEN, settings);
+    return {
+        instagram: new SyncService(new SyncStore(db, 'instagram', 8), new InstagramCollector(apify, settings.instagramPosts), apifyConfig(config)),
+        facebook: new SyncService(new SyncStore(db, 'facebook', 8), new FacebookCollector(apify, settings.facebookPosts), apifyConfig(config)),
+    };
+}
+
+/** One SyncService per platform that has a collector. */
 export const syncServices: Partial<Record<Platform, SyncService>> = {
     tiktok: new SyncService(new SyncStore(db, 'tiktok'), tiktokCollector(process.env, db.query),
         process.env.TIKTOK_COLLECTOR === 'public' ? tiktokPublicConfig(config) : config),
     ...(process.env.YOUTUBE_API_KEY
         ? { youtube: new SyncService(new SyncStore(db, 'youtube'), new YouTubeCollector(process.env.YOUTUBE_API_KEY), youtubeConfig(config)) }
         : {}),
+    ...apifyServices(process.env),
 };
 
 /** Copies TikTok covers into Supabase Storage after the daily sync; off unless SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are set. */
