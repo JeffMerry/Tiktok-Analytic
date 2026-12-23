@@ -7,6 +7,8 @@ import { PLATFORMS, type Platform } from '../services/syncTypes';
 import { clipCovers, describeClip, groupClips, platformViews, postLink, TYPICAL_DAYS, type CalendarPost } from '../services/calendarModel';
 import { type Curve, progress, RECENT_DAYS, REFERENCE_DAYS, REFERENCE_MIN } from '../services/earlyModel';
 import { buildInsights, INSIGHT_DAYS, NEIGHBOUR_DAYS, rateClips, SETTLED_DAYS, spread, totalViews } from '../services/insightsModel';
+import { dailyGains, type Reading } from '../services/dailyModel';
+import { buildLibrary, describeFound, LIBRARY_SORTS, searchKey, searchLibrary, type LibraryClip, type LibrarySort } from '../services/libraryModel';
 
 /**
  * Read API for any platform in the social schema: /social/:platform/:handle and /social/:platform/:handle/posts.
@@ -41,6 +43,9 @@ const TOP_POSTS = 5;
 const RETENTION_DAYS: Partial<Record<Platform, number>> = { youtube: 29 };
 const HISTORY_DAYS = 90;
 const PAGE_SIZE = 30;
+const LIBRARY_PAGE = 24;
+/** How long the clip library is reused, so searching and paging do not read every post again. */
+const LIBRARY_TTL = 60_000;
 
 interface Target { platform: Platform; handle: string; since: Date | null }
 interface FollowerRow { date: string; followers: string | number | null }
@@ -299,13 +304,97 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
         links: posts.map(post => ({ platform: post.platform, url: postLink(post) })),
     });
 
+    /** The platforms of ?platforms=tiktok,youtube, every platform without it, or NULL when one is unknown. */
+    const askedPlatforms = (req: Request): Platform[] | null => {
+        if (req.query.platforms === undefined) return [...PLATFORMS];
+        const asked = String(req.query.platforms).split(',');
+        return asked.every(platform => PLATFORMS.includes(platform as Platform)) ? PLATFORMS.filter(platform => asked.includes(platform)) : null;
+    };
+
+    let library: { at: number; loaded: Promise<{ available: Platform[]; clips: LibraryClip[] }> } | null = null;
+    const loadLibrary = () => {
+        const at = now().getTime();
+        if (library && at - library.at < LIBRARY_TTL) return library.loaded;
+        const today = reportingDate(now());
+        const loaded = Promise.all([
+            query<{ platform: Platform }>('SELECT DISTINCT platform FROM social.accounts WHERE is_active'), postsBetween('2000-01-01', today),
+        ]).then(([accounts, posts]) => ({
+            available: PLATFORMS.filter(platform => accounts.rows.some(row => row.platform === platform)),
+            clips: buildLibrary(posts.rows, Date.parse(`${shiftDate(today, 1 - SETTLED_DAYS)}T00:00:00+07:00`) - 1),
+        }));
+        const loading = library = { at, loaded };
+        loaded.catch(() => { if (library === loading) library = null; });
+        return loaded;
+    };
+
+    /**
+     * Every clip, one entry for all the platforms it is on, a page at a time. ?platforms= limits whose counters count, ?search=
+     * takes words that must all be in a caption, ?from= and ?to= are Bangkok dates (inclusive), ?sort= is views, latest or ratio
+     * (views as a multiple of the usual for clips published around the same time).
+     */
+    router.get('/clips', async (req, res) => {
+        const platforms = askedPlatforms(req), sort = String(req.query.sort ?? 'views') as LibrarySort, page = Number(req.query.page ?? 1);
+        const from = req.query.from === undefined ? null : isoDate(req.query.from), to = req.query.to === undefined ? null : isoDate(req.query.to);
+        const search = String(req.query.search ?? '');
+        if (!platforms || !LIBRARY_SORTS.includes(sort) || !Number.isInteger(page) || page < 1 || page > 9999 || search.length > 200
+            || (req.query.from !== undefined && !from) || (req.query.to !== undefined && !to) || (from && to && from > to)) {
+            res.status(400).json({ status: 'Error', message: 'ตัวกรองไม่ถูกต้อง' });
+            return;
+        }
+        try {
+            const { available, clips } = await loadLibrary();
+            const found = searchLibrary(clips, {
+                platforms, sort, words: searchKey(search).split(/\s+/).filter(Boolean),
+                from: from ? Date.parse(`${from}T00:00:00+07:00`) : -Infinity, before: to ? Date.parse(`${shiftDate(to, 1)}T00:00:00+07:00`) : Infinity,
+            });
+            res.json({ status: 'Success', data: {
+                available, platforms: available.filter(platform => platforms.includes(platform)),
+                years: [...new Set(clips.map(clip => Number(reportingDate(clip.posts[0].published_at).slice(0, 4))))].sort((a, b) => b - a),
+                total: found.length, page, pages: Math.ceil(found.length / LIBRARY_PAGE),
+                clips: found.slice((page - 1) * LIBRARY_PAGE, page * LIBRARY_PAGE).map(item => describeFound(item, PLATFORMS)),
+            } });
+        } catch (error) {
+            console.error('Clip library failed:', error);
+            failed(res);
+        }
+    });
+
+    /** One clip on every platform it is on, with its counters and the views it gained each day. The id names any of its posts: platform-postid. */
+    router.get('/clips/:id', async (req, res) => {
+        try {
+            const { clips } = await loadLibrary(), id = String(req.params.id);
+            const clip = clips.find(item => item.posts.some(post => `${post.platform}-${post.post_id}` === id));
+            if (!clip) { res.status(404).json({ status: 'Error', message: 'ไม่พบคลิปนี้' }); return; }
+            const readings = await query<{ account_id: string; post_id: string; at: Date; views: number }>(`SELECT p.account_id, p.platform_post_id AS post_id, s.fetched_at AS at, s.views::float8 AS views
+                FROM unnest($2::text[], $3::text[]) AS wanted(account_id, post_id)
+                JOIN social.posts p ON p.platform_post_id = wanted.post_id AND p.account_id::text = wanted.account_id
+                JOIN social.accounts a ON a.id = p.account_id JOIN social.post_snapshots s ON s.post_id = p.id
+                WHERE s.views IS NOT NULL AND ${kept.replace('%s', 's.fetched_at')} ORDER BY s.fetched_at`,
+                [now(), clip.posts.map(post => String(post.account_id)), clip.posts.map(post => post.post_id)]);
+            const curves = clip.posts.map((post): Reading[] => readings.rows.filter(row => String(row.account_id) === String(post.account_id) && row.post_id === post.post_id));
+            res.json({ status: 'Success', data: {
+                id: clip.id, published_at: clip.posts[0].published_at, caption: clip.posts.find(post => post.caption)?.caption ?? null,
+                duration_sec: clip.posts.find(post => post.duration_sec !== null)?.duration_sec ?? null, covers: clip.covers, views: totalViews(clip.posts),
+                posts: clip.posts.map((post, index) => ({
+                    platform: post.platform, url: postLink(post), published_at: post.published_at, measured_at: post.measured_at,
+                    views: post.views, likes: post.likes, comments: post.comments, shares: post.shares, saves: post.saves, engagement_rate: post.engagement_rate,
+                    ratio: clip.ratios[index] === null ? null : Math.round(clip.ratios[index]! * 10) / 10,
+                    readings: curves[index].length, ...dailyGains(post.published_at, curves[index]),
+                })).sort((a, b) => PLATFORMS.indexOf(a.platform) - PLATFORMS.indexOf(b.platform)),
+            } });
+        } catch (error) {
+            console.error('Clip detail failed:', error);
+            failed(res);
+        }
+    });
+
     /**
      * Which kinds of clips do better than usual: a year of settled clips grouped by length, series (hashtag), weekday and
      * hour, clips that did well on one platform only, and how the clips of the last two weeks are doing for their age. ?platforms=tiktok,youtube limits which platforms' views count; the default is every platform.
      */
     router.get('/insights', async (req, res) => {
-        const asked = req.query.platforms === undefined ? [...PLATFORMS] : String(req.query.platforms).split(',');
-        if (!asked.length || asked.some(platform => !PLATFORMS.includes(platform as Platform))) {
+        const asked = askedPlatforms(req);
+        if (!asked) {
             res.status(400).json({ status: 'Error', message: 'แพลตฟอร์มไม่ถูกต้อง' });
             return;
         }
@@ -322,7 +411,7 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
                         AND p.published_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Bangkok') AND p.published_at <= $1::timestamptz
                     ORDER BY s.fetched_at`, [now(), shiftDate(today, -REFERENCE_DAYS)]),
             ]);
-            const platforms = PLATFORMS.filter(platform => asked.includes(platform));
+            const platforms = asked;
             const start = Date.parse(`${from}T00:00:00+07:00`), end = Date.parse(`${shiftDate(to, 1)}T00:00:00+07:00`) - 1;
             const everyClip = groupClips(posts.rows), rated = rateClips(everyClip, posts.rows, platforms, start, end);
             const { groups, takeaways, listed } = buildInsights(rated);
