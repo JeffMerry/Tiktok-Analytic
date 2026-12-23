@@ -17,11 +17,11 @@ const thaiDate = (value: string, year: boolean) => new Date(`${value}T12:00:00+0
   .toLocaleDateString("th-TH", { day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}), timeZone: "Asia/Bangkok" });
 
 /** The period of the page: a button showing the dates, opening presets and a from–to pair of date fields. */
-export function DateRangePicker({ range, from, to, today: serverToday }: { range: OverviewRange; from?: string; to?: string; today?: string }) {
+export function DateRangePicker({ range }: { range: OverviewRange }) {
   const router = useRouter();
-  const today = serverToday ?? bangkokToday();
-  const shownFrom = from ?? ("from" in range ? range.from : shift(today, -((range as { days: number }).days - 1)));
-  const shownTo = to ?? ("to" in range ? range.to : today);
+  const today = bangkokToday();
+  const shownFrom = "from" in range ? range.from : shift(today, -(range.days - 1));
+  const shownTo = "to" in range ? range.to : today;
   const [open, setOpen] = useState(false);
   const [start, setStart] = useState(shownFrom);
   const [end, setEnd] = useState(shownTo);

@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { API_BASE_URL } from "@/lib/config";
+import { Skeleton } from "@/components/skeleton";
 import { PlatformIcon } from "@/components/platform-icon";
 import { PLATFORM_COLORS, PLATFORM_LABELS } from "@/lib/platforms";
 
@@ -76,7 +77,12 @@ export function CollectionStatus() {
     <span className="rail:sr-only">อ่านสถานะการเก็บข้อมูลไม่สำเร็จ ตรวจว่า backend ทำงานอยู่</span>
     <TriangleAlert size={18} aria-hidden="true" className="mx-auto hidden text-warning rail:block" />
   </p>;
-  if (!collection) return <p className="text-xs text-muted-foreground rail:sr-only">กำลังอ่านสถานะการเก็บข้อมูล…</p>;
+  if (!collection) return <div className="space-y-3 rail:space-y-0">
+    <p role="status" className="sr-only">กำลังอ่านสถานะการเก็บข้อมูล…</p>
+    <div className="space-y-2 rail:hidden"><Skeleton className="h-3 w-24" /><Skeleton className="h-4 w-32" /></div>
+    <div className="flex gap-1 rail:flex-col rail:items-center">{[0, 1, 2, 3].map(index => <Skeleton key={index} className="h-7 w-6" />)}</div>
+    <Skeleton className="h-3 w-36 rail:hidden" />
+  </div>;
 
   const accounts = collection.accounts;
   const latest = accounts.map(account => account.last_success_at).filter((value): value is string => !!value).sort().at(-1);

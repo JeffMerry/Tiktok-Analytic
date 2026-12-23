@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { DashboardPlatformSwitch } from "@/components/dashboard-platform-switch";
+import { Skeleton, SkeletonText } from "@/components/skeleton";
 import { Sidebar } from "@/components/sidebar";
 import { Topbar } from "@/components/topbar";
 import { API_BASE_URL } from "@/lib/config";
@@ -25,6 +26,29 @@ async function read<T>(path: string): Promise<T> {
   const response = await fetch(`${API_BASE_URL}/social/youtube/${path}`, { next: { revalidate: 300 } });
   if (!response.ok) throw new Error(`YouTube API ${response.status}`);
   return response.json() as Promise<T>;
+}
+
+/** The YouTube page while its channel and clips load. */
+export function YouTubeSkeleton() {
+  return <div className="flex min-h-svh bg-background">
+    <Sidebar />
+    <div className="flex min-w-0 flex-1 flex-col">
+      <Topbar rightContent={<DashboardPlatformSwitch selected="youtube" />}>
+        <h1 className="page-title">YouTube Overview</h1>
+      </Topbar>
+      <main id="main-content" tabIndex={-1} className="flex-1 px-4 py-7 pb-24 sm:px-6 lg:px-10">
+        <p role="status" className="sr-only">กำลังโหลดสถิติ YouTube…</p>
+        <div className="overflow-hidden rounded-2xl border border-border bg-card">
+          <div className="border-b border-border p-5"><Skeleton className="h-6 w-56 max-w-full" /><Skeleton className="mt-3 h-3.5 w-72 max-w-full" /></div>
+          <div className="grid grid-cols-1 gap-px border-b border-border bg-border sm:grid-cols-3">
+            {[0, 1, 2].map(index => <div key={index} className="space-y-3 bg-card p-5"><Skeleton className="h-3.5 w-24" /><Skeleton className="h-7 w-28" /></div>)}
+          </div>
+          <div className="divide-y divide-border">{Array.from({ length: 8 }, (_, index) => <div key={index} className="flex items-center gap-8 px-5 py-4">
+            <SkeletonText lines={1} className="max-w-md flex-1" />{[0, 1, 2, 3].map(cell => <Skeleton key={cell} className="h-3.5 w-14 max-md:hidden" />)}</div>)}</div>
+        </div>
+      </main>
+    </div>
+  </div>;
 }
 
 export async function YouTubeDataDashboard({ handle, page }: { handle: string; page: number }) {

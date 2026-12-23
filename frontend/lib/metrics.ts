@@ -48,6 +48,3 @@ export function metricSign(value: Metric | undefined): number {
   const match = value == null ? null : String(value).match(decimalPattern);
   return !match || !/[1-9]/.test(match[2] + (match[3] ?? '')) ? 0 : match[1] ? -1 : 1;
 }
-export function imageSource(url: string | null | undefined): string {
-  return url ?? '';
-}

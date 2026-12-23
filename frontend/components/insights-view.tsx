@@ -6,6 +6,7 @@ import { Cover } from "@/components/cover";
 import { LoadError } from "@/components/load-error";
 import { PlatformFilter } from "@/components/platform-filter";
 import { PlatformIcon } from "@/components/platform-icon";
+import { Skeleton, SkeletonText } from "@/components/skeleton";
 import { Topbar } from "@/components/topbar";
 import { type ClipBrief, type Dimension, getInsights, type InsightClip, type InsightGroup, type InsightsData, type RecentClip, type Spread } from "@/lib/insights";
 import { formatCompactMetric } from "@/lib/metrics";
@@ -198,6 +199,20 @@ function Row({ group, label, at, open, onToggle, clips, id }: {
 /** Says outright when a split shows nothing, so the longest bar is not read as advice. */
 const finding = (groups: InsightGroup[], found: string, none: string) => groups.some(group => group.signal) ? found : none;
 
+/** The page while the clips are analysed: three findings, the new clips, then two breakdowns. */
+function InsightsSkeleton() {
+  return <div className="space-y-8">
+    <div><Skeleton className="h-8 w-56" /><Skeleton className="mt-3 h-3.5 w-72 max-w-full" />
+      <div className="mt-5 grid overflow-hidden rounded-3xl border border-border bg-card max-lg:divide-y lg:grid-cols-3 lg:divide-x divide-border">
+        {[0, 1, 2].map(index => <div key={index} className="space-y-3 p-5 sm:p-6"><Skeleton className="h-3 w-14" /><Skeleton className="h-4 w-36" /><Skeleton className="h-9 w-40" /><Skeleton className="h-3.5 w-52 max-w-full" /></div>)}
+      </div></div>
+    <div className="rounded-3xl border border-border bg-card p-4 sm:p-6"><Skeleton className="h-5 w-44" /><Skeleton className="mt-3 h-3.5 w-64 max-w-full" />
+      <div className="mt-3 divide-y divide-border">{[0, 1, 2, 3].map(index => <div key={index} className="flex gap-3 py-4"><Skeleton className="h-16 w-12 shrink-0" /><SkeletonText lines={2} className="max-w-sm flex-1 pt-1" /><Skeleton className="ml-auto h-9 w-2/5 max-lg:hidden" /></div>)}</div></div>
+    <div className="grid gap-6 xl:grid-cols-2">{[0, 1].map(card => <div key={card} className="space-y-6 rounded-3xl border border-border bg-card p-4 sm:p-6"><Skeleton className="h-5 w-28" />
+      {[90, 55, 75, 40].map(width => <div key={width} className="space-y-2.5"><div className="flex justify-between"><Skeleton className="h-4 w-28" /><Skeleton className="h-4 w-14" /></div><span className="block" style={{ width: `${width}%` }}><Skeleton className="h-2" /></span></div>)}</div>)}</div>
+  </div>;
+}
+
 export function InsightsView() {
   const [platforms, setPlatforms] = useState<string[] | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -222,7 +237,8 @@ export function InsightsView() {
       <h1 className="page-title max-sm:w-[calc(100vw-2rem)]">Analytics</h1>
     </Topbar>
     <main id="main-content" tabIndex={-1} className="flex-1 px-4 py-7 pb-24 sm:px-6 lg:px-10 lg:pb-8">
-      <p role="status" className={loading && !data ? "text-sm text-muted-foreground" : "sr-only"}>{loading ? "กำลังวิเคราะห์คลิป…" : ""}</p>
+      <p role="status" className="sr-only">{loading ? "กำลังวิเคราะห์คลิป…" : ""}</p>
+      {loading && !data && <InsightsSkeleton />}
       {failed && <div className="mb-6"><LoadError message="โหลดผลวิเคราะห์ไม่สำเร็จ กรุณาลองใหม่" onRetry={() => setAttempt(value => value + 1)} /></div>}
       {/* After a failure the figures still on screen belong to the previous choice of platforms. */}
       {data && !failed && (data.clips === 0 ? <p className="text-sm text-muted-foreground">ยังมีคลิปไม่พอให้วิเคราะห์ในแพลตฟอร์มที่เลือก</p> : <div aria-busy={loading} inert={loading} className={`space-y-8 transition-opacity ${loading ? "opacity-40" : ""}`}>

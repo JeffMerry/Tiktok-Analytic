@@ -7,6 +7,7 @@ import { ExpandableCaption } from "@/components/expandable-caption";
 import { LoadError } from "@/components/load-error";
 import { PlatformFilter } from "@/components/platform-filter";
 import { PlatformIcon } from "@/components/platform-icon";
+import { Skeleton, SkeletonText } from "@/components/skeleton";
 import { Topbar } from "@/components/topbar";
 import { type CalendarClip, type CalendarData, type CalendarPost, type ClipViews, getCalendar } from "@/lib/calendar";
 import { formatCompactMetric, formatMetric, metricSign, percentMetric, safeChartNumber } from "@/lib/metrics";
@@ -159,6 +160,22 @@ function MonthSummary({ data, byDate, previousDates, onPick }: {
   </section>;
 }
 
+/** The month's facts and the chosen day while a month loads. */
+function MonthSummarySkeleton() {
+  return <div aria-hidden="true" className="mt-6 grid grid-cols-3 gap-4 border-t border-border pt-5 lg:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.8fr)]">
+    {[0, 1, 2].map(index => <div key={index} className="space-y-2"><Skeleton className="h-3 w-14" /><Skeleton className="h-7 w-12" /><Skeleton className="h-3 w-20 max-w-full" /></div>)}
+    <div className="col-span-3 flex gap-3 lg:col-span-1"><Skeleton className="h-16 w-12 shrink-0" /><SkeletonText lines={2} className="flex-1 pt-2" /></div>
+  </div>;
+}
+function DayDetailSkeleton({ label }: { label: string }) {
+  return <section aria-label={label} className="min-w-0 self-start rounded-3xl border border-border bg-card p-5 sm:p-6">
+    <h2 className="text-lg font-semibold">{label}</h2>
+    <Skeleton className="mt-2.5 h-3.5 w-40" />
+    <div className="mt-5 flex gap-3 border-t border-border pt-5"><Skeleton className="h-24 w-[72px] shrink-0" /><SkeletonText lines={3} className="flex-1 pt-1" /></div>
+    <div className="mt-5 space-y-5">{[0, 1, 2].map(index => <Skeleton key={index} className="h-4 w-full" />)}</div>
+  </section>;
+}
+
 type YearMetric = "views" | "clips";
 type YearDay = { clips: number; views: ReturnType<typeof sumKnown> };
 
@@ -262,7 +279,7 @@ export function CalendarView({ today }: { today: string }) {
           {loading ? "กำลังโหลดปฏิทิน…" : failed ? "" : mode === "month" ? byDate.size ? "เลือกวันเพื่อดูคลิป (เวลาไทย)" : "ไม่มีคลิปในเดือนนี้" : `${yearCount} คลิป ใน ${yearDays.size} วัน (เวลาไทย)`}
         </div>
         {failed && <div className="py-3"><LoadError message="โหลดปฏิทินไม่สำเร็จ กรุณาลองใหม่" onRetry={() => setAttempt(value => value + 1)} /></div>}
-        <div aria-busy={loading} inert={!data} className={data ? "" : "opacity-40"}>
+        <div aria-busy={loading} inert={!data} className={failed ? "opacity-40" : ""}>
           {mode === "year" ? <><div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 pt-2">
             <div role="group" aria-label="ไล่สีตาม" className="flex rounded-full border border-border p-0.5">
               {([["views", "ยอดวิว"], ["clips", "จำนวนคลิป"]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={yearMetric === value} onClick={() => setYearMetric(value)}
@@ -282,8 +299,8 @@ export function CalendarView({ today }: { today: string }) {
               const count = data ? `${days.reduce((sum, value) => sum + (value?.clips ?? 0), 0)} คลิป` : "—";
               return <button key={label} type="button" aria-label={`เปิด ${label} ${year + 543} ${count}`} onClick={() => { setMonth(index + 1); setMode("month"); }}
                 className="flex flex-col rounded-xl p-4 text-left transition-colors hover:bg-muted/60">
-                <span className="flex justify-between gap-3 text-sm"><span className="font-medium">{label}</span><span className="text-muted-foreground">{count}</span></span>
-                <span aria-hidden="true" className="mt-3 grid w-full grid-cols-7 gap-1">
+                <span className="flex justify-between gap-3 text-sm"><span className="font-medium">{label}</span>{loading ? <Skeleton className="h-4 w-12" /> : <span className="text-muted-foreground">{count}</span>}</span>
+                <span aria-hidden="true" className={`${loading ? "motion-safe:animate-pulse" : ""} mt-3 grid w-full grid-cols-7 gap-1`}>
                   {WEEKDAYS.map(weekday => <span key={weekday} className="pb-0.5 text-center text-[11px] text-muted-foreground">{weekday}</span>)}
                   {Array.from({ length: new Date(year, index, 1).getDay() }, (_, blank) => <span key={`blank-${blank}`} />)}
                   {days.map((value, offset) => {
@@ -314,6 +331,7 @@ export function CalendarView({ today }: { today: string }) {
                     <span className="flex items-center gap-0.5 md:hidden">{clips.some(isHit) && <Flame size={11} aria-hidden="true" className="text-warning" />}
                       {clips.length > 1 && <span className="text-[11px] tabular-nums text-muted-foreground">×{clips.length}</span>}</span>
                   </span>
+                  {loading && dateOf(cell) <= today && <span className="flex w-full items-start gap-1.5"><Skeleton className="h-11 w-full md:w-8 xl:h-12 xl:w-9" /><SkeletonText lines={2} className="hidden flex-1 pt-1 md:block" /></span>}
                   {clips.slice(0, CLIPS_IN_CELL).map((clip, position) => <span key={clip.id} className={`w-full min-w-0 ${position > 0 ? "hidden md:block" : "block"}`}><CellClip clip={clip} /></span>)}
                   {clips.length > CLIPS_IN_CELL && <span className="hidden text-[11px] text-muted-foreground md:block">อีก {clips.length - CLIPS_IN_CELL} คลิป</span>}
                 </button>;
@@ -321,9 +339,11 @@ export function CalendarView({ today }: { today: string }) {
             </div>
           </>}
         </div>
+        {mode === "month" && loading && <MonthSummarySkeleton />}
         {mode === "month" && data && <MonthSummary data={data} byDate={byDate} onPick={setChosenDay}
           previousDates={data.previousClips.filter(clip => onSelected(clip, selected)).map(clip => clip.date)} />}
       </section>
+      {mode === "month" && loading && <DayDetailSkeleton label={`${day} ${monthLabel}`} />}
       {mode === "month" && data && <DayDetail key={dateOf(day)} label={`${day} ${monthLabel}`} clips={byDate.get(dateOf(day)) ?? []} data={data} selected={selected}
         followers={data.followers.filter(item => item.date === dateOf(day) && (selected as string[]).includes(item.platform))} />}
     </main>
