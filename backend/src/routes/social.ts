@@ -4,7 +4,9 @@ import { reportingDate } from '../services/reporting';
 import { shiftDate } from '../services/overviewModel';
 import { normalizeHandle } from '../services/syncConfig';
 import { PLATFORMS, type Platform } from '../services/syncTypes';
-import { describeClip, groupClips, platformViews, TYPICAL_DAYS, type CalendarPost } from '../services/calendarModel';
+import { clipCovers, describeClip, groupClips, platformViews, postLink, TYPICAL_DAYS, type CalendarPost } from '../services/calendarModel';
+import { type Curve, progress, RECENT_DAYS, REFERENCE_DAYS, REFERENCE_MIN } from '../services/earlyModel';
+import { buildInsights, INSIGHT_DAYS, NEIGHBOUR_DAYS, rateClips, SETTLED_DAYS, spread, totalViews } from '../services/insightsModel';
 
 /**
  * Read API for any platform in the social schema: /social/:platform/:handle and /social/:platform/:handle/posts.
@@ -230,6 +232,22 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
         } catch { failed(res); }
     });
 
+    /** Rows a platform's terms still allow to be shown; %s is the column that dates the row and $1 is now. */
+    const kept = `(social.retention_days(a.platform) IS NULL OR %s > $1::timestamptz - make_interval(days => social.retention_days(a.platform)))`;
+    /** Every active account's posts between two Bangkok dates (inclusive) with their latest counters. */
+    const postsBetween = (from: string, to: string) => query<CalendarPost>(`SELECT a.id AS account_id, a.platform, a.handle, p.platform_post_id AS post_id, p.format, p.caption, p.url,
+            COALESCE(p.stored_cover_url, p.thumbnail_url) AS cover_url, p.stored_cover_url IS NOT NULL AS cover_stored,
+            p.duration_sec, p.published_at, s.views, s.likes, s.comments, s.shares, s.saves, s.fetched_at AS measured_at,
+            ${postRate('s', "(a.platform = ANY($4::text[]))")} AS engagement_rate
+        FROM social.accounts a JOIN social.posts p ON p.account_id = a.id
+        LEFT JOIN LATERAL (SELECT * FROM social.post_snapshots ps WHERE ps.post_id = p.id AND ${kept.replace('%s', 'ps.fetched_at')}
+            ORDER BY ps.date DESC LIMIT 1) s ON true
+        WHERE a.is_active AND ${kept.replace('%s', 'p.last_seen_at')}
+            AND p.published_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Bangkok')
+            AND p.published_at < (($3::date + 1)::timestamp AT TIME ZONE 'Asia/Bangkok')
+        ORDER BY p.published_at, p.id`,
+        [now(), from, to, PLATFORMS.filter(platform => COUNTS_SHARES[platform])]);
+
     /**
      * The publishing calendar: every clip of a Bangkok month with its post on each platform, the dates of the month before
      * for comparison, and the date and views of every clip of the year. A clip posted to several platforms is one entry, dated by its first post. Counters are lifetime totals.
@@ -246,25 +264,13 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
         // Far enough back for the normal level of the month's first posts, and at least the whole year.
         const typicalFrom = shiftDate(`${prefix}-01`, -(TYPICAL_DAYS + 1)), start = typicalFrom < `${year}-01-01` ? typicalFrom : `${year}-01-01`;
         const lastDay = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
-        const kept = `(social.retention_days(a.platform) IS NULL OR %s > $1::timestamptz - make_interval(days => social.retention_days(a.platform)))`;
         try {
             const accounts = await query(`SELECT a.id, a.platform, a.handle,
                     (SELECT min((p.published_at AT TIME ZONE 'Asia/Bangkok')::date)::text FROM social.posts p
                         WHERE p.account_id = a.id AND ${kept.replace('%s', 'p.last_seen_at')}) AS first_post_date
                 FROM social.accounts a WHERE a.is_active ORDER BY array_position($2::text[], a.platform), a.handle`, [now(), PLATFORMS]);
             // One day either side of the year, so a clip cross-posted around New Year is still matched and dated correctly.
-            const posts = await query<CalendarPost>(`SELECT a.id AS account_id, a.platform, a.handle, p.platform_post_id AS post_id, p.format, p.caption, p.url,
-                    COALESCE(p.stored_cover_url, p.thumbnail_url) AS cover_url, p.stored_cover_url IS NOT NULL AS cover_stored,
-                    p.duration_sec, p.published_at, s.views, s.likes, s.comments, s.shares, s.saves, s.fetched_at AS measured_at,
-                    ${postRate('s', "(a.platform = ANY($4::text[]))")} AS engagement_rate
-                FROM social.accounts a JOIN social.posts p ON p.account_id = a.id
-                LEFT JOIN LATERAL (SELECT * FROM social.post_snapshots ps WHERE ps.post_id = p.id AND ${kept.replace('%s', 'ps.fetched_at')}
-                    ORDER BY ps.date DESC LIMIT 1) s ON true
-                WHERE a.is_active AND ${kept.replace('%s', 'p.last_seen_at')}
-                    AND p.published_at >= (($2::date - 1)::timestamp AT TIME ZONE 'Asia/Bangkok')
-                    AND p.published_at < (($3::date + 2)::timestamp AT TIME ZONE 'Asia/Bangkok')
-                ORDER BY p.published_at, p.id`,
-                [now(), start, `${year}-12-31`, PLATFORMS.filter(platform => COUNTS_SHARES[platform])]);
+            const posts = await postsBetween(shiftDate(start, -1), `${year + 1}-01-01`);
             const clips = groupClips(posts.rows).map(group => ({ date: reportingDate(group[0].published_at), group }));
             const during = (period: string) => clips.filter(clip => clip.date.startsWith(period));
             // Net followers of a day need a snapshot on it and on the day before; other days are left out, not guessed.
@@ -283,6 +289,75 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
             } });
         } catch (error) {
             console.error('Calendar failed:', error);
+            failed(res);
+        }
+    });
+
+    /** What a list needs to show a clip on the chosen platforms. */
+    const brief = (id: string, posts: CalendarPost[]) => ({
+        id, published_at: posts[0].published_at, caption: posts.find(post => post.caption)?.caption ?? null, views: totalViews(posts), covers: clipCovers(posts),
+        links: posts.map(post => ({ platform: post.platform, url: postLink(post) })),
+    });
+
+    /**
+     * Which kinds of clips do better than usual: a year of settled clips grouped by length, series (hashtag), weekday and
+     * hour, clips that did well on one platform only, and how the clips of the last two weeks are doing for their age. ?platforms=tiktok,youtube limits which platforms' views count; the default is every platform.
+     */
+    router.get('/insights', async (req, res) => {
+        const asked = req.query.platforms === undefined ? [...PLATFORMS] : String(req.query.platforms).split(',');
+        if (!asked.length || asked.some(platform => !PLATFORMS.includes(platform as Platform))) {
+            res.status(400).json({ status: 'Error', message: 'แพลตฟอร์มไม่ถูกต้อง' });
+            return;
+        }
+        const today = reportingDate(now()), to = shiftDate(today, -SETTLED_DAYS), from = shiftDate(to, -(INSIGHT_DAYS - 1));
+        try {
+            const [accounts, posts, snapshots] = await Promise.all([
+                query<{ platform: Platform }>('SELECT DISTINCT platform FROM social.accounts WHERE is_active'),
+                postsBetween(shiftDate(from, -NEIGHBOUR_DAYS), today),
+                // Every daily reading of the clips recent enough to set the usual level at each age.
+                query<{ account_id: string; post_id: string; hours: number; views: number }>(`SELECT p.account_id, p.platform_post_id AS post_id,
+                        (extract(epoch FROM s.fetched_at - p.published_at) / 3600)::float8 AS hours, s.views::float8 AS views
+                    FROM social.accounts a JOIN social.posts p ON p.account_id = a.id JOIN social.post_snapshots s ON s.post_id = p.id
+                    WHERE a.is_active AND s.views IS NOT NULL AND s.fetched_at > p.published_at AND ${kept.replace('%s', 's.fetched_at')}
+                        AND p.published_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Bangkok') AND p.published_at <= $1::timestamptz
+                    ORDER BY s.fetched_at`, [now(), shiftDate(today, -REFERENCE_DAYS)]),
+            ]);
+            const platforms = PLATFORMS.filter(platform => asked.includes(platform));
+            const start = Date.parse(`${from}T00:00:00+07:00`), end = Date.parse(`${shiftDate(to, 1)}T00:00:00+07:00`) - 1;
+            const everyClip = groupClips(posts.rows), rated = rateClips(everyClip, posts.rows, platforms, start, end);
+            const { groups, takeaways, listed } = buildInsights(rated);
+            const { lopsided, ...shares } = spread(rated);
+            const curves = new Map<string, Map<string, Curve>>(); // account, then post
+            for (const { account_id, post_id, hours, views } of snapshots.rows) {
+                const account = curves.get(String(account_id)) ?? new Map<string, Curve>();
+                curves.set(String(account_id), account.set(post_id, [...account.get(post_id) ?? [], { hours, views }]));
+            }
+            const recentFrom = now().getTime() - RECENT_DAYS * 86_400_000;
+            const recent = everyClip.filter(group => group[0].published_at.getTime() >= recentFrom).flatMap(group => {
+                const chosen = group.filter(post => platforms.includes(post.platform));
+                return chosen.length ? [{
+                    ...brief(`${group[0].platform}-${group[0].post_id}`, chosen),
+                    posts: chosen.map(post => {
+                        const account = curves.get(String(post.account_id)), latest = account?.get(post.post_id)?.at(-1);
+                        const found = latest ? progress(latest, [...account!].filter(([id]) => id !== post.post_id).map(([, curve]) => curve)) : null;
+                        const whole = (value: number) => Math.round(value);
+                        return {
+                            platform: post.platform, views: post.views, hours: latest ? Math.round(latest.hours) : null,
+                            ratio: found?.ratio == null ? null : Math.round(found.ratio * 10) / 10,
+                            forecast: found?.forecast ? { low: whole(found.forecast.low), middle: whole(found.forecast.middle), high: whole(found.forecast.high) } : null,
+                            comparable: (found?.references ?? 0) >= REFERENCE_MIN,
+                        };
+                    }),
+                }] : [];
+            }).reverse();
+            const available = PLATFORMS.filter(platform => accounts.rows.some(row => row.platform === platform));
+            res.json({ status: 'Success', data: {
+                platforms: available.filter(platform => platforms.includes(platform)), recent, spread: { ...shares, clips: lopsided.map(clip => ({ ...brief(clip.id, clip.posts), ratios: Object.fromEntries(Object.entries(clip.ratios).map(([platform, value]) => [platform, Math.round(value * 10) / 10])) })) },
+                from, to, clips: rated.length, available, groups, takeaways,
+                listed: listed.map(clip => ({ ...brief(clip.id, clip.posts), ratio: Math.round(clip.ratio * 10) / 10 })),
+            } });
+        } catch (error) {
+            console.error('Insights failed:', error);
             failed(res);
         }
     });

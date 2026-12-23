@@ -83,20 +83,23 @@ export function platformViews(posts: Pick<CalendarPost, 'platform' | 'views'>[])
 
 const COVER_ORDER: Platform[] = ['youtube', 'tiktok', 'instagram', 'facebook'];
 
-/** A clip as the calendar shows it, dated by its first post. Covers are listed most durable first: our own copy, then
- *  YouTube's permanent links; the other platforms' links expire. */
+/** A clip's cover links, most durable first: our own copy, then YouTube's permanent links; the other platforms' links expire. */
+export const clipCovers = (posts: CalendarPost[]) => posts.filter(post => post.cover_url).sort((a, b) =>
+    Number(b.cover_stored) - Number(a.cover_stored) || COVER_ORDER.indexOf(a.platform) - COVER_ORDER.indexOf(b.platform)).map(post => post.cover_url!);
+
+export const postLink = (post: CalendarPost) => post.url ?? (post.platform === 'tiktok' ? `https://www.tiktok.com/@${post.handle}/video/${post.post_id}` : null);
+
+/** A clip as the calendar shows it, dated by its first post. */
 export function describeClip(posts: CalendarPost[], order: readonly Platform[], all: CalendarPost[]) {
     const first = posts[0];
-    const covers = posts.filter(post => post.cover_url).sort((a, b) =>
-        Number(b.cover_stored) - Number(a.cover_stored) || COVER_ORDER.indexOf(a.platform) - COVER_ORDER.indexOf(b.platform));
     return {
         id: `${first.platform}-${first.post_id}`, date: reportingDate(first.published_at), published_at: first.published_at,
         caption: posts.find(post => post.caption)?.caption ?? null,
         duration_sec: posts.find(post => post.duration_sec !== null)?.duration_sec ?? null,
-        covers: covers.map(post => post.cover_url!),
+        covers: clipCovers(posts),
         posts: [...posts].sort((a, b) => order.indexOf(a.platform) - order.indexOf(b.platform)).map(post => ({
             account_id: post.account_id, platform: post.platform, handle: post.handle, post_id: post.post_id, format: post.format,
-            url: post.url ?? (post.platform === 'tiktok' ? `https://www.tiktok.com/@${post.handle}/video/${post.post_id}` : null),
+            url: postLink(post),
             published_at: post.published_at, views: post.views, likes: post.likes, comments: post.comments,
             shares: post.shares, saves: post.saves, engagement_rate: post.engagement_rate, measured_at: post.measured_at,
             typical_ratio: typicalRatio(post, all),
