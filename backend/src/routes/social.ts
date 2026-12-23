@@ -4,6 +4,7 @@ import { reportingDate } from '../services/reporting';
 import { shiftDate } from '../services/overviewModel';
 import { normalizeHandle } from '../services/syncConfig';
 import { PLATFORMS, type Platform } from '../services/syncTypes';
+import { describeClip, groupClips, platformViews, TYPICAL_DAYS, type CalendarPost } from '../services/calendarModel';
 
 /**
  * Read API for any platform in the social schema: /social/:platform/:handle and /social/:platform/:handle/posts.
@@ -227,6 +228,63 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
             }
             res.json({ status: 'Success', data: { days, today, from, to, accounts: data } });
         } catch { failed(res); }
+    });
+
+    /**
+     * The publishing calendar: every clip of a Bangkok month with its post on each platform, the dates of the month before
+     * for comparison, and the date and views of every clip of the year. A clip posted to several platforms is one entry, dated by its first post. Counters are lifetime totals.
+     */
+    router.get('/calendar', async (req, res) => {
+        const today = reportingDate(now());
+        const year = Number(req.query.year ?? today.slice(0, 4)), month = Number(req.query.month ?? today.slice(5, 7));
+        if (!Number.isInteger(year) || year < 2000 || year > 2100 || !Number.isInteger(month) || month < 1 || month > 12) {
+            res.status(400).json({ status: 'Error', message: 'ปีหรือเดือนไม่ถูกต้อง' });
+            return;
+        }
+        const prefix = `${year}-${String(month).padStart(2, '0')}`;
+        const previousPrefix = shiftDate(`${prefix}-01`, -1).slice(0, 7);
+        // Far enough back for the normal level of the month's first posts, and at least the whole year.
+        const typicalFrom = shiftDate(`${prefix}-01`, -(TYPICAL_DAYS + 1)), start = typicalFrom < `${year}-01-01` ? typicalFrom : `${year}-01-01`;
+        const lastDay = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+        const kept = `(social.retention_days(a.platform) IS NULL OR %s > $1::timestamptz - make_interval(days => social.retention_days(a.platform)))`;
+        try {
+            const accounts = await query(`SELECT a.id, a.platform, a.handle,
+                    (SELECT min((p.published_at AT TIME ZONE 'Asia/Bangkok')::date)::text FROM social.posts p
+                        WHERE p.account_id = a.id AND ${kept.replace('%s', 'p.last_seen_at')}) AS first_post_date
+                FROM social.accounts a WHERE a.is_active ORDER BY array_position($2::text[], a.platform), a.handle`, [now(), PLATFORMS]);
+            // One day either side of the year, so a clip cross-posted around New Year is still matched and dated correctly.
+            const posts = await query<CalendarPost>(`SELECT a.id AS account_id, a.platform, a.handle, p.platform_post_id AS post_id, p.format, p.caption, p.url,
+                    COALESCE(p.stored_cover_url, p.thumbnail_url) AS cover_url, p.stored_cover_url IS NOT NULL AS cover_stored,
+                    p.duration_sec, p.published_at, s.views, s.likes, s.comments, s.shares, s.saves, s.fetched_at AS measured_at,
+                    ${postRate('s', "(a.platform = ANY($4::text[]))")} AS engagement_rate
+                FROM social.accounts a JOIN social.posts p ON p.account_id = a.id
+                LEFT JOIN LATERAL (SELECT * FROM social.post_snapshots ps WHERE ps.post_id = p.id AND ${kept.replace('%s', 'ps.fetched_at')}
+                    ORDER BY ps.date DESC LIMIT 1) s ON true
+                WHERE a.is_active AND ${kept.replace('%s', 'p.last_seen_at')}
+                    AND p.published_at >= (($2::date - 1)::timestamp AT TIME ZONE 'Asia/Bangkok')
+                    AND p.published_at < (($3::date + 2)::timestamp AT TIME ZONE 'Asia/Bangkok')
+                ORDER BY p.published_at, p.id`,
+                [now(), start, `${year}-12-31`, PLATFORMS.filter(platform => COUNTS_SHARES[platform])]);
+            const clips = groupClips(posts.rows).map(group => ({ date: reportingDate(group[0].published_at), group }));
+            const during = (period: string) => clips.filter(clip => clip.date.startsWith(period));
+            // Net followers of a day need a snapshot on it and on the day before; other days are left out, not guessed.
+            const followers = await query(`SELECT a.platform, s.account_id, s.date::text AS date, (s.followers - before.followers)::text AS change
+                FROM social.account_snapshots s JOIN social.accounts a ON a.id = s.account_id
+                JOIN social.account_snapshots before ON before.account_id = s.account_id AND before.date = s.date - 1
+                WHERE a.is_active AND s.date BETWEEN $2::date AND $3::date AND s.followers IS NOT NULL AND before.followers IS NOT NULL
+                    AND ${kept.replace('%s', 'before.fetched_at')}
+                ORDER BY s.date, a.id`, [now(), `${prefix}-01`, lastDay]);
+            res.json({ status: 'Success', data: {
+                year, month, today, accounts: accounts.rows,
+                clips: during(prefix).map(clip => describeClip(clip.group, PLATFORMS, posts.rows)),
+                previousClips: during(previousPrefix).map(clip => ({ date: clip.date, views: platformViews(clip.group) })),
+                yearClips: during(`${year}-`).map(clip => ({ date: clip.date, views: platformViews(clip.group) })),
+                followers: followers.rows,
+            } });
+        } catch (error) {
+            console.error('Calendar failed:', error);
+            failed(res);
+        }
     });
 
     router.get('/:platform/:handle', async (req, res) => {
