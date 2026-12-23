@@ -1,119 +1,55 @@
-name: Deploy TikTok Analytics Backend
+name: Deploy backend
 
+# Deploys the backend to the VPS once "Project checks" pass for a push to main.
+# The VPS runs the git checkout at ~/apps/Tiktok-Analytic under pm2 ("tiktok-analytics");
+# .github/scripts/deploy-backend-vps.sh moves it forward, rebuilds and restarts it, and restores
+# the previous build if the API does not answer. Pushes that do not touch backend/ only move the checkout.
 on:
-  workflow_dispatch:
-    inputs:
-      confirm_legacy_release:
-        description: 'Deploy the reviewed legacy artifact (does not enable v2 or migrate data)'
-        required: true
-        type: boolean
-        default: false
+  workflow_run:
+    workflows: [Project checks]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch: # Rebuilds and restarts main even without backend changes.
 
 permissions:
   contents: read
 
 concurrency:
-  group: tiktok-production
+  group: backend-production
   cancel-in-progress: false
 
 jobs:
-  configuration:
-    if: github.ref == 'refs/heads/main' && inputs.confirm_legacy_release && vars.PRODUCTION_DEPLOYMENT_ENABLED == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-      - name: Validate production URLs
-        env:
-          PRODUCTION_API_URL: ${{ vars.PRODUCTION_API_URL }}
-          PRODUCTION_FRONTEND_ORIGIN: ${{ vars.PRODUCTION_FRONTEND_ORIGIN }}
-        run: node .github/scripts/validate-production-urls.cjs
-      - name: Require configured production reviewers
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/environments/production" \
-            --jq '.protection_rules | any(.type == "required_reviewers" and (.reviewers | length > 0))' > "$RUNNER_TEMP/reviewer-gate"
-          test "$(cat "$RUNNER_TEMP/reviewer-gate")" = true
-
-  checks:
-    needs: configuration
-    uses: ./.github/workflows/checks.yml
-    with:
-      public_api_url: ${{ vars.PRODUCTION_API_URL }}
-
-  artifact:
-    needs: checks
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: backend/package-lock.json
-      - run: npm ci
-        working-directory: backend
-      - run: npm run build
-        working-directory: backend
-      - name: Build immutable release
-        run: node .github/scripts/build-release.cjs "$RUNNER_TEMP/release" "$GITHUB_SHA"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: backend-${{ github.sha }}
-          path: ${{ runner.temp }}/release/*
-          if-no-files-found: error
-          retention-days: 30
-
   deploy:
-    needs: artifact
-    environment: production
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
+    environment: Production
+    timeout-minutes: 15
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      FORCE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: backend-${{ github.sha }}
-          path: candidate
+          ref: ${{ env.SHA }}
       - name: Configure SSH
         env:
           SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/tiktok_ci
-          chmod 600 ~/.ssh/tiktok_ci
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-      - name: Transfer and verify candidate before activating
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts && chmod 600 ~/.ssh/known_hosts
+      - name: Deploy on the VPS
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
-          PUBLIC_API_URL: ${{ vars.PRODUCTION_API_URL }}
-          FRONTEND_ORIGIN: ${{ vars.PRODUCTION_FRONTEND_ORIGIN }}
         run: |
-          set -euo pipefail
-          release_root=/home/jeff/apps/tiktok-analytic-releases
-          incoming="$release_root/incoming/$GITHUB_SHA"
-          ssh_args=(-i ~/.ssh/tiktok_ci -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes)
-          ssh "${ssh_args[@]}" "$VPS_USER@$VPS_HOST" "mkdir -p '$incoming'"
-          scp "${ssh_args[@]}" "candidate/$GITHUB_SHA.tar.gz" "candidate/$GITHUB_SHA.json" \
-            .github/scripts/activate-release.cjs .github/scripts/verify-release-manifest.cjs \
-            "$VPS_USER@$VPS_HOST:$incoming/"
-          ssh "${ssh_args[@]}" "$VPS_USER@$VPS_HOST" bash -se -- "$GITHUB_SHA" "$PUBLIC_API_URL" "$FRONTEND_ORIGIN" <<'REMOTE'
-          set -euo pipefail
-          sha="$1"
-          release_root=/home/jeff/apps/tiktok-analytic-releases
-          incoming="$release_root/incoming/$sha"
-          ALLOW_LEGACY_DEPLOY=1 node "$incoming/activate-release.cjs" \
-            "$release_root" "$incoming/$sha.tar.gz" "$incoming/$sha.json" \
-            "$release_root/approvals/$sha.json" "$sha" "$2" "$3"
-          REMOTE
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "$VPS_USER@$VPS_HOST" "FORCE=$FORCE bash -s -- $SHA" < .github/scripts/deploy-backend-vps.sh
+      - name: Check the public API
+        env:
+          API_URL: ${{ vars.PRODUCTION_API_URL }}
+        run: curl -fsS --retry 5 --retry-delay 3 --retry-all-errors -o /dev/null "$API_URL/social/collection"
