@@ -26,15 +26,15 @@ export function AdminSyncDialog({ onAuthorize, onClose }: { onAuthorize: (token:
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
         if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
       }} className="w-full max-w-md rounded-[20px] border border-border bg-card p-6">
-        <h2 id="admin-sync-title" className="text-lg font-semibold text-foreground">ยืนยันสิทธิ์อัปเดตข้อมูล</h2>
-        <p className="mt-2 text-sm text-muted-foreground">กรอกรหัสผู้ดูแลเพื่อเริ่มอัปเดต รหัสจะอยู่ในหน่วยความจำของแท็บนี้และหายเมื่อโหลดหน้าใหม่</p>
+        <h2 id="admin-sync-title" className="text-lg font-semibold text-foreground">ยืนยันสิทธิ์เก็บข้อมูล</h2>
+        <p className="mt-2 text-sm text-muted-foreground">กรอกรหัสผู้ดูแลเพื่อเริ่มเก็บข้อมูล รหัสจะอยู่ในหน่วยความจำของแท็บนี้และหายเมื่อโหลดหน้าใหม่</p>
         <form className="mt-5 space-y-4" onSubmit={event => { event.preventDefault(); if (token.trim().length >= 32) onAuthorize(token.trim()); }}>
           <label htmlFor="admin-sync-token" className="block text-sm text-foreground">รหัสผู้ดูแล</label>
           <input id="admin-sync-token" type="password" value={token} onChange={event => setToken(event.target.value)} required minLength={32} maxLength={256}
             autoComplete="off" spellCheck={false} className="w-full rounded-lg border border-border bg-muted p-3 text-foreground outline-none focus:border-blue-500" />
           <div className="flex justify-end gap-2">
             <button type="button" onClick={onClose} className="rounded-lg px-4 py-2 text-sm text-muted-foreground">ยกเลิก</button>
-            <button type="submit" disabled={token.trim().length < 32} className="min-h-11 rounded-lg bg-action px-4 py-2 text-sm font-semibold text-white hover:bg-action/90 disabled:cursor-not-allowed disabled:opacity-40">เริ่มอัปเดต</button>
+            <button type="submit" disabled={token.trim().length < 32} className="min-h-11 rounded-lg bg-action px-4 py-2 text-sm font-semibold text-white hover:bg-action/90 disabled:cursor-not-allowed disabled:opacity-40">เริ่มเก็บข้อมูล</button>
           </div>
         </form>
       </section>

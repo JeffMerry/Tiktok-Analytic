@@ -58,10 +58,14 @@
  --muted: #17212D; --muted-foreground: #A5B2C5;
  --accent: #25324E; --accent-foreground: #A6B8FF;
  --destructive: #F4A0B7; --border: #344357; --input: #465970; --ring: #A6B8FF;
- --success: #83D6B4; --warning: #F0CB83;
+ --success: #83D6B4; --warning: #F2A65A; /* amber, kept apart from --honey (selection and brand) */
  /* BeeNoi's own colour: only the logo, the active menu marker and the collection cells use it. */
  --honey: #F7CD72;
  --chart-1: #A6B8FF; --chart-2: #79D0C3; --chart-3: #E79BB8; --chart-4: #C0ADF0; --chart-5: #7893D8;
+ /* Platform identity in charts, in this order (stacks follow it). Checked with the dataviz validator on --card:
+    lightness band, chroma, contrast and normal-vision pass; worst colour-blind pair (Facebook/Instagram) is 7.3,
+    so every chart also names platforms with a logo legend. */
+ --platform-tiktok: #00A8A0; --platform-youtube: #E8524F; --platform-instagram: #C058D0; --platform-facebook: #4A86F0;
  --radius: .65rem;
  --sidebar: #1B2532; --sidebar-foreground: #E9EEF5; --sidebar-primary: #A6B8FF; --sidebar-primary-foreground: #FFFFFF;
  --sidebar-accent: #25324E; --sidebar-accent-foreground: #A6B8FF; --sidebar-border: #344357; --sidebar-ring: #A6B8FF;
@@ -79,7 +83,7 @@
 .metric-strip { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); border: 1px solid var(--border); border-radius: 20px; background: var(--card); overflow: hidden; }
 .metric-cell + .metric-cell { border-left: 1px solid var(--border); }
 .recharts-wrapper { font-family: var(--font-body), sans-serif; }
-.page-title { font-size: 1.375rem; font-weight: 600; line-height: 1.4; letter-spacing: -.025em; text-wrap: balance; }
+.page-title { font-size: 1.375rem; font-weight: 700; line-height: 1.4; letter-spacing: -.02em; text-wrap: balance; }
 html { scroll-padding-block: 1rem 6rem; }
 @media (min-width: 640px) { .page-title { font-size: 1.5rem; } }
 .calendar-control { display: inline-flex; min-height: 44px; min-width: 44px; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; transition: background-color 150ms; }

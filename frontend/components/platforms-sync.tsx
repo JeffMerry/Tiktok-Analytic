@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, RotateCw } from "lucide-react";
 import { AdminSyncDialog } from "@/components/admin-sync-dialog";
+import { FRESH_HOURS, HoneyCell, when } from "@/components/collection-status";
 import { SyncStatusCard, type ChannelSyncStatus } from "@/components/sync-status-card";
 import { canSendAdminToken } from "@/lib/admin-auth";
 import { API_BASE_URL } from "@/lib/config";
@@ -80,7 +81,7 @@ function SyncButton({ targets }: { targets: SyncTarget[] }) {
       return;
     }
     const failed = results.filter(result => !result.ok && result.status !== 409);
-    if (failed.length) setNotice(`เริ่มอัปเดตไม่สำเร็จ: ${failed.map(result => PLATFORM_LABELS[result.target.platform] ?? result.target.platform).join(", ")}`);
+    if (failed.length) setNotice(`เริ่มเก็บข้อมูลไม่สำเร็จ: ${failed.map(result => PLATFORM_LABELS[result.target.platform] ?? result.target.platform).join(", ")}`);
     else { setDone(true); setTimeout(() => setDone(false), 2000); }
     void read();
   };
@@ -88,10 +89,10 @@ function SyncButton({ targets }: { targets: SyncTarget[] }) {
   const working = busy || running;
   return <div className="flex items-center gap-2">
     {notice && <p role="status" className="hidden max-w-56 text-xs text-warning sm:block">{notice}</p>}
-    <button type="button" disabled={working} aria-label={done ? "เริ่มอัปเดตแล้ว" : working ? "กำลังอัปเดต" : "อัปเดตข้อมูลทุกบัญชี"} onClick={() => token.current ? void start() : setAsking(true)}
+    <button type="button" disabled={working} aria-label={done ? "เริ่มเก็บข้อมูลแล้ว" : working ? "ผึ้งกำลังเก็บข้อมูล" : "เก็บข้อมูลทุกบัญชีตอนนี้"} onClick={() => token.current ? void start() : setAsking(true)}
       className="inline-flex min-h-11 items-center gap-2 rounded-full border border-border px-3 sm:px-4 text-sm font-medium hover:bg-secondary disabled:opacity-60">
       {done ? <Check size={15} /> : <RotateCw size={15} className={working ? "animate-spin" : ""} />}
-      <span className="hidden sm:inline">{done ? "เริ่มอัปเดตแล้ว" : working ? "กำลังอัปเดต…" : "อัปเดตข้อมูล"}</span>
+      <span className="hidden sm:inline">{done ? "เริ่มเก็บข้อมูลแล้ว" : working ? "กำลังเก็บข้อมูล…" : "เก็บข้อมูลตอนนี้"}</span>
     </button>
     {asking && <AdminSyncDialog onClose={() => setAsking(false)} onAuthorize={value => {
       token.current = value;
@@ -101,15 +102,42 @@ function SyncButton({ targets }: { targets: SyncTarget[] }) {
   </div>;
 }
 
+/**
+ * The collection at a glance: one line with the same honeycomb cells as the sidebar and when the bee last finished.
+ * Each account's run details open below it on request; they are mostly for whoever runs the collection.
+ */
 function SyncStatusList({ targets }: { targets: SyncTarget[] }) {
-  const { statuses } = useSyncStatus(targets);
-  return <section aria-labelledby="sync-status" className="rounded-3xl border border-border bg-card p-5 sm:p-6">
-    <h2 id="sync-status" className="text-lg font-semibold">สถานะการอัปเดตข้อมูล</h2>
-    <div className="mt-4 grid gap-x-8 gap-y-5 md:grid-cols-2">
-      {targets.map(target => <div key={key(target)} className="min-w-0">
-        <p className="mb-2 text-sm font-medium">{PLATFORM_LABELS[target.platform] ?? target.platform} <span className="text-muted-foreground">@{target.handle}</span></p>
-        <SyncStatusCard status={statuses[key(target)] ?? null} />
-      </div>)}
-    </div>
+  const { statuses, running } = useSyncStatus(targets);
+  // The time the page opened is close enough to tell whether the last run counts as today's.
+  const [now] = useState(() => new Date());
+  const fresh = (target: SyncTarget) => {
+    const last = statuses[key(target)]?.lastSuccessfulAt;
+    return !!last && now.getTime() - Date.parse(last) < FRESH_HOURS * 3600_000;
+  };
+  const done = targets.filter(fresh).length;
+  const latest = targets.map(target => statuses[key(target)]?.lastSuccessfulAt).filter((value): value is string => !!value).sort().at(-1);
+  return <section aria-labelledby="sync-status">
+    <h2 id="sync-status" className="sr-only">สถานะการเก็บข้อมูล</h2>
+    <details className="group">
+      <summary className="flex min-h-11 flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+        <span aria-hidden="true" className="flex -space-x-0.5">
+          {targets.map(target => <HoneyCell key={key(target)} platform={target.platform} fresh={fresh(target)} running={statuses[key(target)]?.running ?? false} />)}
+        </span>
+        <span className="text-foreground">{running ? "ผึ้งกำลังเก็บข้อมูล" : done === targets.length ? `ผึ้งเก็บครบ ${targets.length} แพลตฟอร์ม` : `ผึ้งเก็บได้ ${done} จาก ${targets.length} แพลตฟอร์มในวันนี้`}</span>
+        {latest && !running && <span className="text-muted-foreground">ล่าสุด {when(latest, now)}</span>}
+        <span className="text-muted-foreground underline-offset-4 group-open:hidden hover:text-foreground hover:underline">ดูรายละเอียด</span>
+        <span className="hidden text-muted-foreground underline-offset-4 group-open:inline hover:text-foreground hover:underline">ซ่อนรายละเอียด</span>
+      </summary>
+      <div className="mt-4 grid gap-x-10 gap-y-6 md:grid-cols-2">
+        {targets.map(target => <div key={key(target)} className="min-w-0">
+          <div className="mb-2 flex items-center gap-3">
+            <HoneyCell size="lg" platform={target.platform} running={statuses[key(target)]?.running ?? false} fresh={fresh(target)} />
+            <p className="min-w-0 text-sm font-medium">{PLATFORM_LABELS[target.platform] ?? target.platform}
+              <span className="block truncate text-xs font-normal text-muted-foreground">@{target.handle}</span></p>
+          </div>
+          <SyncStatusCard status={statuses[key(target)] ?? null} />
+        </div>)}
+      </div>
+    </details>
   </section>;
 }

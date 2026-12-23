@@ -65,7 +65,7 @@ export function DateRangePicker({ range, from, to, today: serverToday }: { range
       <p className="text-xs text-muted-foreground">ย้อนหลังจากวันนี้</p>
       <div className="mt-2 grid grid-cols-3 gap-2">
         {OVERVIEW_PERIODS.map(value => <button key={value} type="button" onClick={() => go({ days: value })} aria-pressed={preset === value}
-          className={`min-h-10 rounded-full border text-sm font-semibold ${preset === value ? "border-transparent bg-action text-white" : "border-border hover:border-input"}`}>
+          className={`min-h-10 rounded-full border text-sm font-semibold ${preset === value ? "relative border-honey/70 bg-muted text-foreground after:absolute after:bottom-1 after:left-1/2 after:h-[3px] after:w-5 after:-translate-x-1/2 after:rounded-full after:bg-honey" : "border-border hover:border-input"}`}>
           {value} วัน
         </button>)}
       </div>

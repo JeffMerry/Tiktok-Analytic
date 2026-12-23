@@ -3,7 +3,7 @@ import { type Metric, metricInteger, metricRatio } from "@/lib/metrics";
 export const PLATFORM_ORDER = ["tiktok", "youtube", "instagram", "facebook"] as const;
 export const PLATFORM_LABELS: Record<string, string> = { tiktok: "TikTok", youtube: "YouTube", instagram: "Instagram", facebook: "Facebook" };
 export const PLATFORM_COLORS: Record<string, string> = {
-  tiktok: "var(--chart-1)", youtube: "var(--chart-3)", instagram: "var(--chart-4)", facebook: "var(--chart-2)",
+  tiktok: "var(--platform-tiktok)", youtube: "var(--platform-youtube)", instagram: "var(--platform-instagram)", facebook: "var(--platform-facebook)",
 };
 export const OVERVIEW_PERIODS = [7, 30, 90] as const;
 

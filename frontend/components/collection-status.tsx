@@ -1,17 +1,18 @@
 "use client";
 import { useEffect, useState } from "react";
 import { API_BASE_URL } from "@/lib/config";
+import { PlatformIcon } from "@/components/platform-icon";
 import { PLATFORM_COLORS, PLATFORM_LABELS } from "@/lib/platforms";
 
 interface CollectedAccount { platform: string; handle: string; last_success_at: string | null; latest_status: string | null; running: boolean }
 interface Collection { accounts: CollectedAccount[]; nextRunAt: string | null }
 
-const FRESH_HOURS = 30; // A daily run that finished within this many hours counts as today's collection.
+export const FRESH_HOURS = 30; // A daily run that finished within this many hours counts as today's collection.
 const BANGKOK = "Asia/Bangkok";
 const dayKey = (date: Date) => date.toLocaleDateString("en-CA", { timeZone: BANGKOK });
 
 /** "วันนี้ 00:12 น.", "เมื่อวาน 00:12 น.", "พรุ่งนี้ 00:05 น." or a short date, all in Bangkok time. */
-function when(value: string, now: Date) {
+export function when(value: string, now: Date) {
   const date = new Date(value);
   const time = date.toLocaleTimeString("th-TH", { timeZone: BANGKOK, hour: "2-digit", minute: "2-digit" });
   const offset = Math.round((Date.parse(dayKey(date)) - Date.parse(dayKey(now))) / 86400_000);
@@ -20,20 +21,31 @@ function when(value: string, now: Date) {
   return `${day} ${time} น.`;
 }
 
-/** One honeycomb cell per platform: filled with the platform's colour once it was collected in the last day. */
+/**
+ * A honeycomb cell for one platform: filled with the platform's colour once it was collected in the last day, half-filled
+ * and pulsing while the bee is collecting, an empty outline otherwise. With a logo inside, it names the platform too.
+ */
+export function HoneyCell({ platform, fresh, running, size = "sm" }: { platform: string; fresh: boolean; running: boolean; size?: "sm" | "lg" }) {
+  const colour = PLATFORM_COLORS[platform] ?? "var(--honey)";
+  return <span aria-hidden="true" className={`relative inline-flex shrink-0 items-center justify-center ${size === "lg" ? "h-11 w-[38px]" : "h-8 w-7"}`}>
+    <svg viewBox="0 0 28 32" className={`absolute inset-0 h-full w-full ${running ? "motion-safe:animate-pulse" : ""}`}>
+      <path d="M14 1.5 26.5 8.75v14.5L14 30.5 1.5 23.25V8.75Z" strokeWidth="2" strokeLinejoin="round"
+        fill={fresh || running ? colour : "transparent"} fillOpacity={running && !fresh ? 0.35 : 1}
+        stroke={fresh ? colour : "var(--border)"} />
+    </svg>
+    {size === "lg" && <span className="relative"><PlatformIcon platform={platform} size={16} color={fresh ? "var(--card)" : colour} /></span>}
+  </span>;
+}
+
+/** One honeycomb cell per platform in the sidebar, with its state for screen readers and on hover. */
 function Cell({ account, now }: { account: CollectedAccount; now: Date }) {
   const label = PLATFORM_LABELS[account.platform] ?? account.platform;
   const fresh = !!account.last_success_at && now.getTime() - Date.parse(account.last_success_at) < FRESH_HOURS * 3600_000;
   const state = account.running ? "กำลังเก็บ" : fresh ? `เก็บแล้ว ${when(account.last_success_at!, now)}`
     : account.latest_status === "failed" ? "รอบล่าสุดเก็บไม่สำเร็จ" : "ยังไม่ได้เก็บในวันนี้";
-  const colour = PLATFORM_COLORS[account.platform] ?? "var(--honey)";
-  return <li title={`${label}: ${state}`} className="list-none">
+  return <li title={`${label}: ${state}`} className="flex list-none">
     <span className="sr-only">{label}: {state}</span>
-    <svg aria-hidden="true" viewBox="0 0 28 32" className={`h-8 w-7 ${account.running ? "motion-safe:animate-pulse" : ""}`}>
-      <path d="M14 1.5 26.5 8.75v14.5L14 30.5 1.5 23.25V8.75Z" strokeWidth="2" strokeLinejoin="round"
-        fill={fresh || account.running ? colour : "transparent"} fillOpacity={account.running && !fresh ? 0.35 : 1}
-        stroke={fresh ? colour : "var(--border)"} />
-    </svg>
+    <HoneyCell platform={account.platform} fresh={fresh} running={account.running} />
   </li>;
 }
 

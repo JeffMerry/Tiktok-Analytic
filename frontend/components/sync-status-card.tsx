@@ -25,22 +25,22 @@ const dateTime = (value: string | null) => value ? new Date(value).toLocaleStrin
 
 export function SyncStatusCard({ status }: { status: ChannelSyncStatus | null }) {
   const run = status?.latestRun;
-  const label = status?.running ? "กำลังอัปเดตข้อมูล" : !run ? "ยังไม่มีประวัติการอัปเดต" : {
-    running: "งานก่อนหน้าหยุดทำงาน", succeeded: "อัปเดตชุดข้อมูลสำเร็จ", partial: "อัปเดตสำเร็จบางส่วน", failed: "อัปเดตไม่สำเร็จ",
+  const label = status?.running ? "ผึ้งกำลังเก็บข้อมูล" : !run ? "ยังไม่เคยเก็บข้อมูล" : {
+    running: "งานก่อนหน้าหยุดทำงาน", succeeded: "เก็บข้อมูลสำเร็จ", partial: "เก็บข้อมูลได้บางส่วน", failed: "เก็บข้อมูลไม่สำเร็จ",
   }[run.status];
   return (
-    <section aria-label="สถานะการอัปเดตข้อมูล" aria-live="polite" className="border-t border-border pt-6 text-xs leading-relaxed text-muted-foreground">
+    <section aria-label="สถานะการเก็บข้อมูล" aria-live="polite" className="text-xs leading-relaxed text-muted-foreground">
       <div className="flex flex-wrap justify-between gap-2">
-        <p className={`font-medium ${status?.running ? "text-primary" : run?.status === "succeeded" ? "text-success" : "text-warning"}`}>
-          {status ? label : "ยังตรวจสถานะการอัปเดตไม่ได้"}
+        <p className={`font-medium ${status?.running ? "text-honey" : run?.status === "succeeded" ? "text-success" : "text-warning"}`}>
+          {status ? label : "ยังตรวจสถานะการเก็บข้อมูลไม่ได้"}
         </p>
         <p>สำเร็จล่าสุด: {dateTime(status?.lastSuccessfulAt ?? null)} (เวลาไทย)</p>
       </div>
       {run?.error_message && <p className="mt-2 text-warning">{run.error_message}</p>}
-      <details className="mt-2"><summary className="min-h-11 w-fit py-3 text-muted-foreground hover:text-primary">รายละเอียดการอัปเดต</summary>
+      <details className="mt-2"><summary className="min-h-11 w-fit py-3 text-muted-foreground hover:text-primary">รายละเอียดการเก็บข้อมูล</summary>
       {run && <p className="mt-2 leading-relaxed">เริ่ม {dateTime(run.started_at)}{run.finished_at ? ` · จบ ${dateTime(run.finished_at)}` : ""} · บันทึก {formatMetric(run.videos_processed)} คลิป · {formatMetric(run.pages_processed)} หน้า · {formatMetric(run.api_requests)} คำขอ{run.quota_units!==undefined?` · โควตาที่จอง ${formatMetric(run.quota_units)} คำขอ`:''}</p>}
       {status && <p className="mt-2">
-        {status.scheduler.mode === "internal" ? "อัปเดตอัตโนมัติในระบบตามเวลาที่ตั้งไว้ (เวลาไทย)" : status.scheduler.mode === "external" ? "ใช้บริการตั้งเวลาภายนอก (ยังไม่ยืนยันการตั้งเวลา)" : "ปิดการอัปเดตอัตโนมัติ"}
+        {status.scheduler.mode === "internal" ? "เก็บข้อมูลอัตโนมัติตามเวลาที่ตั้งไว้ (เวลาไทย)" : status.scheduler.mode === "external" ? "ใช้บริการตั้งเวลาภายนอก (ยังไม่ยืนยันการตั้งเวลา)" : "ปิดการเก็บข้อมูลอัตโนมัติ"}
         {" · "}สแกนถึงคลิปเก่าสุดล่าสุด: {dateTime(status.lastFullScanAt)}
         {status.olderScanPending ? " · ยังมีคลิปเก่ารอรอบถัดไป" : ""}
       </p>}
