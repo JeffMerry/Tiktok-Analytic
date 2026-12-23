@@ -10,15 +10,59 @@ import { PLATFORMS, type Platform } from '../services/syncTypes';
  * TikTok keeps its richer reports under /analytics; these serve YouTube now and Instagram/Facebook later.
  * Counters are returned as stored (BIGINT may arrive as a decimal string); NULL means the platform did not report it.
  */
+/**
+ * Engagement rate = (likes + comments [+ shares]) / views × 100, from a post's latest snapshot.
+ * Shares count only where the platform reports them publicly (TikTok, Facebook); there a post with
+ * no share count is left out rather than counted as 0 shares. A post with no views, likes or
+ * comments is never rated.
+ */
+export const COUNTS_SHARES: Record<Platform, boolean> = { tiktok: true, youtube: false, instagram: false, facebook: true };
+const rateable = (snapshot: string, shares: string) =>
+    `(${snapshot}.views > 0 AND ${snapshot}.likes IS NOT NULL AND ${snapshot}.comments IS NOT NULL AND (NOT ${shares} OR ${snapshot}.shares IS NOT NULL))`;
+const interactions = (snapshot: string, shares: string) =>
+    `(${snapshot}.likes + ${snapshot}.comments + CASE WHEN ${shares} THEN ${snapshot}.shares ELSE 0 END)`;
+const postRate = (snapshot: string, shares: string) =>
+    `CASE WHEN ${rateable(snapshot, shares)} THEN ROUND(${interactions(snapshot, shares)} * 100.0 / ${snapshot}.views, 2)::text END`;
+
 const SORTS: Record<string, string> = {
     published_at: 'p.published_at', views: 's.views', likes: 's.likes', comments: 's.comments',
+    engagement: `(${postRate('s', '$5::boolean')})::numeric`,
 };
+const OVERVIEW_DAYS = [7, 30, 90];
+const OVERVIEW_MAX_DAYS = 366;
+const isoDate = (value: unknown) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+    && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value ? value : null;
+const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1;
+const TOP_POSTS = 5;
 // Matches social.retention_days(); data past it is never served even if the cleanup has not run yet.
 const RETENTION_DAYS: Partial<Record<Platform, number>> = { youtube: 29 };
 const HISTORY_DAYS = 90;
 const PAGE_SIZE = 30;
 
 interface Target { platform: Platform; handle: string; since: Date | null }
+interface FollowerRow { date: string; followers: string | number | null }
+
+/** Followers gained from the last snapshot before `start` (or the first one in the period) to the last one up to `end`. */
+function followerChange(rows: FollowerRow[], start: string, end: string) {
+    const known = rows.filter(row => row.followers !== null && row.date >= shiftDate(start, -1) && row.date <= end);
+    const from = known[0], to = known.at(-1);
+    if (!from || !to || from.date >= to.date) return null;
+    return { from: from.date, change: (BigInt(to.followers!) - BigInt(from.followers!)).toString() };
+}
+
+/** The next run of a plain daily Bangkok schedule ("M H * * *"), or null when sync is off or the schedule is anything else. */
+export function nextDailyRun(at: Date, env: NodeJS.ProcessEnv = process.env): string | null {
+    if ((env.SYNC_SCHEDULER_MODE ?? 'internal') === 'off') return null;
+    const match = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec((env.SYNC_CRON_SCHEDULE || '5 0 * * *').trim());
+    if (!match) return null;
+    const minute = Number(match[1]), hour = Number(match[2]);
+    if (minute > 59 || hour > 23) return null;
+    const offset = 7 * 3600_000; // Bangkok has no daylight saving.
+    const local = new Date(at.getTime() + offset);
+    let next = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), hour, minute) - offset;
+    if (next <= at.getTime()) next += 86400_000;
+    return new Date(next).toISOString();
+}
 
 export function createSocialRouter(query: DatabaseQuery = (text, params) => db.query(text, params), options: { now?: () => Date } = {}) {
     const router = Router();
@@ -34,6 +78,156 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
         return { platform, handle, since: days ? new Date(now().getTime() - days * 86400000) : null };
     };
     const failed = (res: Response) => res.status(500).json({ status: 'Error', message: 'อ่านข้อมูลไม่สำเร็จ' });
+
+    /**
+     * Views gained from `start` to `end` (Bangkok dates), per day and in total, from consecutive snapshots of each post.
+     * A snapshot adds what its post gained since the post's previous snapshot, when that one was taken no earlier than the
+     * day before `start`; a post published inside the period adds all its views at its first snapshot. Anything else is
+     * unmeasured: the post's earlier counter is unknown, or it went down (a platform correction), and nothing is guessed.
+     * A gain is counted on the day it was measured, so a missed day shows up in the next measured day.
+     */
+    // Parameters: $1 account, $2 retention cutoff, $3 first and $4 last Bangkok date of the period.
+    const gainSnapshots = `WITH s AS (
+            SELECT ps.post_id, ps.date, ps.views, p.published_at,
+                lag(ps.date) OVER w AS prev_date, lag(ps.views) OVER w AS prev_views
+            FROM social.post_snapshots ps JOIN social.posts p ON p.id = ps.post_id
+            WHERE p.account_id=$1 AND ps.date BETWEEN $3::date - 1 AND $4::date AND ($2::timestamptz IS NULL OR ps.fetched_at > $2)
+            WINDOW w AS (PARTITION BY ps.post_id ORDER BY ps.date))`;
+    const counted = `views IS NOT NULL AND ((prev_date IS NOT NULL AND prev_views IS NOT NULL AND views >= prev_views)
+        OR (prev_date IS NULL AND published_at >= ($3::date::timestamp AT TIME ZONE 'Asia/Bangkok')))`;
+    const gained = `SUM(CASE WHEN prev_date IS NULL THEN views ELSE views - prev_views END) FILTER (WHERE ${counted})`;
+
+    const viewGains = async (accountId: number, since: Date | null, start: string, end: string) => {
+        const result = await query<{ date: string; views: string | null; measured: number; unmeasured: number }>(`${gainSnapshots}
+            SELECT date::text AS date, ${gained}::text AS views,
+                COUNT(*) FILTER (WHERE ${counted})::int AS measured, COUNT(*) FILTER (WHERE NOT (${counted}))::int AS unmeasured
+            FROM s WHERE date >= $3::date GROUP BY date ORDER BY date`, [accountId, since, start, end]);
+        const daily = result.rows.map(row => ({ ...row, views: row.views ?? '0' }));
+        const measuredDays = daily.filter(row => row.measured > 0).length;
+        return {
+            views: measuredDays ? daily.reduce((sum, row) => sum + BigInt(row.views), BigInt(0)).toString() : null,
+            measuredDays, unmeasured: daily.reduce((sum, row) => sum + row.unmeasured, 0), daily,
+        };
+    };
+
+    /** The posts, old ones included, that gained the most views in the period, by the same rules as viewGains. */
+    const topGainers = (accountId: number, since: Date | null, start: string, end: string) => query(`${gainSnapshots},
+            g AS (SELECT post_id, ${gained} AS gained FROM s WHERE date >= $3::date GROUP BY post_id)
+        SELECT p.platform_post_id AS post_id, p.format, p.caption, p.url, COALESCE(p.stored_cover_url, p.thumbnail_url) AS thumbnail_url,
+            p.published_at, g.gained::text AS views_gained, latest.views
+        FROM g JOIN social.posts p ON p.id = g.post_id
+        LEFT JOIN LATERAL (SELECT views FROM social.post_snapshots WHERE post_id = p.id ORDER BY date DESC LIMIT 1) latest ON true
+        WHERE g.gained > 0 ORDER BY g.gained DESC, p.id DESC LIMIT ${TOP_POSTS}`, [accountId, since, start, end]).then(result => result.rows);
+
+    /**
+     * When each active account was last collected, for the sidebar. A run counts as running only while it is under two
+     * hours old, so a crashed run does not look busy forever. `nextRunAt` is set only for a plain daily schedule ("M H * * *").
+     */
+    router.get('/collection', async (_req, res) => {
+        res.setHeader('Cache-Control', 'no-store');
+        try {
+            const rows = await query<{ platform: Platform; handle: string; last_success_at: Date | null; latest_status: string | null; running: boolean }>(`
+                SELECT a.platform, a.handle,
+                    (SELECT MAX(r.finished_at) FROM social.sync_runs r WHERE r.account_id = a.id AND r.status IN ('succeeded', 'partial')) AS last_success_at,
+                    latest.status AS latest_status,
+                    COALESCE(latest.status = 'running' AND latest.started_at > $2::timestamptz - interval '2 hours', false) AS running
+                FROM social.accounts a
+                LEFT JOIN LATERAL (SELECT status, started_at FROM social.sync_runs WHERE account_id = a.id ORDER BY started_at DESC LIMIT 1) latest ON true
+                WHERE a.is_active ORDER BY array_position($1::text[], a.platform), a.handle`, [PLATFORMS, now()]);
+            res.json({ status: 'Success', data: { accounts: rows.rows, nextRunAt: nextDailyRun(now()) } });
+        } catch (error) {
+            console.error('Collection status failed:', error);
+            res.status(500).json({ status: 'Error', message: 'อ่านสถานะการเก็บข้อมูลไม่สำเร็จ' });
+        }
+    });
+
+    /**
+     * Every active account side by side for the last `days` Bangkok dates (7, 30 or 90): its follower history,
+     * the change from the day before the window, and the posts published inside the window with their latest counters.
+     * A platform with a retention limit only reports what it may keep; `windowStart` says where its data begins.
+     */
+    router.get('/overview', async (req, res) => {
+        const today = reportingDate(now());
+        // Either the last `days` (7, 30 or 90) or a range `from`–`to` of Bangkok dates, both included, up to today.
+        let from: string, to: string;
+        if (req.query.from !== undefined || req.query.to !== undefined) {
+            const start = isoDate(req.query.from), end = isoDate(req.query.to);
+            if (!start || !end || start > end || end > today || daysBetween(start, end) > OVERVIEW_MAX_DAYS) {
+                res.status(400).json({ status: 'Error', message: `ช่วงวันที่ต้องเป็น YYYY-MM-DD วันเริ่มไม่เกินวันสิ้นสุด ไม่เกินวันนี้ และยาวไม่เกิน ${OVERVIEW_MAX_DAYS} วัน` });
+                return;
+            }
+            from = start; to = end;
+        } else {
+            const count = Number(req.query.days ?? 30);
+            if (!OVERVIEW_DAYS.includes(count)) { res.status(400).json({ status: 'Error', message: 'ช่วงเวลาต้องเป็น 7, 30 หรือ 90 วัน' }); return; }
+            from = shiftDate(today, -(count - 1)); to = today;
+        }
+        const days = daysBetween(from, to);
+        try {
+            const accounts = await query<{ id: number; platform: Platform }>(`SELECT id, platform, handle, display_name,
+                    COALESCE(stored_avatar_url, avatar_url) AS avatar_url, is_verified
+                FROM social.accounts WHERE is_active ORDER BY array_position($1::text[], platform), handle`, [PLATFORMS]);
+            const data = [];
+            for (const account of accounts.rows) {
+                const retention = RETENTION_DAYS[account.platform];
+                const since = retention ? new Date(now().getTime() - retention * 86400000) : null;
+                // The window never reaches past retention; the follower baseline is the day before it starts.
+                // A window wholly older than retention is empty: its start falls after its end and every query finds nothing.
+                const kept = retention ? shiftDate(today, -(retention - 1)) : null;
+                const windowStart = kept && kept > from ? kept : from;
+                const shares = COUNTS_SHARES[account.platform];
+                // The period of the same length just before; left out where retention does not reach that far back.
+                const length = Math.max(daysBetween(windowStart, to), 0);
+                const previousStart = length === 0 || (kept && shiftDate(windowStart, -length) < kept) ? null : shiftDate(windowStart, -length);
+                const history = await query<FollowerRow>(`SELECT date::text AS date, fetched_at, followers, likes, views, posts_count
+                    FROM social.account_snapshots WHERE account_id=$1 AND date >= $2::date - 1 AND ($3::timestamptz IS NULL OR fetched_at > $3)
+                    ORDER BY date`, [account.id, previousStart ?? windowStart, since]);
+                // Posts published from $3 to $5 (Bangkok dates, inclusive) with their latest counters inside retention.
+                const posts = `SELECT p.platform_post_id AS post_id, p.format, p.caption, p.url, COALESCE(p.stored_cover_url, p.thumbnail_url) AS thumbnail_url,
+                        p.published_at, (p.published_at AT TIME ZONE 'Asia/Bangkok')::date AS published_date,
+                        s.views, s.likes, s.comments, s.shares, s.saves
+                    FROM social.posts p
+                    LEFT JOIN LATERAL (SELECT * FROM social.post_snapshots WHERE post_id=p.id AND ($2::timestamptz IS NULL OR fetched_at > $2)
+                        ORDER BY date DESC LIMIT 1) s ON true
+                    WHERE p.account_id=$1 AND p.published_at >= ($3::date::timestamp AT TIME ZONE 'Asia/Bangkok')
+                        AND p.published_at < (($5::date + 1)::timestamp AT TIME ZONE 'Asia/Bangkok')
+                        AND ($2::timestamptz IS NULL OR p.last_seen_at > $2)`;
+                const rate = rateable('s', '$4::boolean');
+                const sums = `COUNT(*)::int AS published, COUNT(s.views)::int AS measured,
+                        SUM(s.views)::text AS views, SUM(s.likes)::text AS likes, SUM(s.comments)::text AS comments,
+                        SUM(s.shares)::text AS shares, SUM(s.saves)::text AS saves,
+                        ROUND(percentile_cont(0.5) WITHIN GROUP (ORDER BY s.views))::bigint::text AS median_views,
+                        COUNT(*) FILTER (WHERE ${rate})::int AS rated,
+                        SUM(${interactions('s', '$4::boolean')}) FILTER (WHERE ${rate})::text AS rated_interactions,
+                        SUM(s.views) FILTER (WHERE ${rate})::text AS rated_views,
+                        ROUND(SUM(${interactions('s', '$4::boolean')}) FILTER (WHERE ${rate}) * 100.0
+                            / NULLIF(SUM(s.views) FILTER (WHERE ${rate}), 0), 2)::text AS engagement_rate`;
+                const current = [account.id, since, windowStart, shares, to];
+                const totals = await query(`SELECT ${sums} FROM (${posts}) s`, current);
+                const daily = await query(`SELECT s.published_date::text AS date, ${sums} FROM (${posts}) s
+                    GROUP BY s.published_date ORDER BY s.published_date`, current);
+                const previous = previousStart === null ? null : (await query(`SELECT ${sums} FROM (${posts}) s`,
+                    [account.id, since, previousStart, shares, shiftDate(windowStart, -1)])).rows[0];
+                const gains = await viewGains(account.id, since, windowStart, to);
+                const gainers = await topGainers(account.id, since, windowStart, to);
+                const previousGains = previousStart === null ? null : await viewGains(account.id, since, previousStart, shiftDate(windowStart, -1));
+                const top = await query(`SELECT s.*, ${postRate('s', '$4::boolean')} AS engagement_rate FROM (${posts}) s
+                    WHERE s.views IS NOT NULL ORDER BY s.views DESC, s.published_at DESC LIMIT ${TOP_POSTS}`, current);
+                const rows = history.rows, latest = rows.at(-1) ?? null;
+                const followers = followerChange(rows, windowStart, to);
+                const previousFollowers = previousStart === null ? null : followerChange(rows, previousStart, shiftDate(windowStart, -1));
+                data.push({
+                    account, latest, windowStart, retentionDays: retention ?? null, countsShares: shares,
+                    followersChange: followers?.change ?? null, followersBaselineDate: followers?.from ?? null,
+                    previousFollowersChange: previousFollowers?.change ?? null,
+                    history: rows.filter(row => row.date >= windowStart && row.date <= to),
+                    viewGains: gains, previousViewGains: previousGains?.views ?? null, topGainers: gainers,
+                    posts: totals.rows[0], previous, daily: daily.rows, topPosts: top.rows.map(({ published_date: _, ...post }) => post),
+                });
+            }
+            res.json({ status: 'Success', data: { days, today, from, to, accounts: data } });
+        } catch { failed(res); }
+    });
 
     router.get('/:platform/:handle', async (req, res) => {
         const t = target(req, res);
@@ -76,13 +270,14 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
             // The latest snapshot of each post; posts with no snapshot inside retention still list with NULL counters.
             const rows = await query(`SELECT p.platform_post_id AS post_id, p.format, p.caption, p.url, COALESCE(p.stored_cover_url, p.thumbnail_url) AS thumbnail_url, p.duration_sec,
                     p.published_at, (p.published_at AT TIME ZONE 'Asia/Bangkok')::date::text AS published_date,
-                    s.date::text AS record_date, s.fetched_at, s.views, s.likes, s.comments, s.shares, s.saves
+                    s.date::text AS record_date, s.fetched_at, s.views, s.likes, s.comments, s.shares, s.saves,
+                    ${postRate('s', '$5::boolean')} AS engagement_rate
                 FROM social.posts p
                 LEFT JOIN LATERAL (SELECT * FROM social.post_snapshots WHERE post_id=p.id AND ($2::timestamptz IS NULL OR fetched_at > $2)
                     ORDER BY date DESC LIMIT 1) s ON true
                 WHERE ${filter}
                 ORDER BY ${sort} ${order} NULLS LAST, p.id DESC LIMIT $3 OFFSET $4`,
-                [account.rows[0].id, t.since, PAGE_SIZE, (page - 1) * PAGE_SIZE]);
+                [account.rows[0].id, t.since, PAGE_SIZE, (page - 1) * PAGE_SIZE, COUNTS_SHARES[t.platform]]);
             res.json({ status: 'Success', data: rows.rows,
                 pagination: { total: total.rows[0].count, page, limit: PAGE_SIZE, totalPages: Math.ceil(total.rows[0].count / PAGE_SIZE) } });
         } catch { failed(res); }
