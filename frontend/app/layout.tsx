@@ -17,7 +17,7 @@ const displayFont = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "TikTok Analytic — สถิติช่องเจออเดย์",
+  title: "BeeNoi — สถิติช่องเจออเดย์",
   description: "รายงานผู้ติดตาม ผลตอบรับของคลิป และช่วงเวลาเผยแพร่ของช่องเจออเดย์ จากข้อมูลที่บันทึกไว้",
 };
 

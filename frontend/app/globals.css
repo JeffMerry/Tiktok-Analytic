@@ -30,6 +30,7 @@
   --color-action: var(--action);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  --color-honey: var(--honey);
   --color-positive: var(--chart-2);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
@@ -58,6 +59,8 @@
  --accent: #25324E; --accent-foreground: #A6B8FF;
  --destructive: #F4A0B7; --border: #344357; --input: #465970; --ring: #A6B8FF;
  --success: #83D6B4; --warning: #F0CB83;
+ /* BeeNoi's own colour: only the logo, the active menu marker and the collection cells use it. */
+ --honey: #F7CD72;
  --chart-1: #A6B8FF; --chart-2: #79D0C3; --chart-3: #E79BB8; --chart-4: #C0ADF0; --chart-5: #7893D8;
  --radius: .65rem;
  --sidebar: #1B2532; --sidebar-foreground: #E9EEF5; --sidebar-primary: #A6B8FF; --sidebar-primary-foreground: #FFFFFF;

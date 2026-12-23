@@ -1,0 +1,604 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { ArrowUpRight, BadgeCheck, ChevronDown, TriangleAlert } from "lucide-react";
+import { ExpandableCaption } from "@/components/expandable-caption";
+import { PlatformsGrowthChart, PostCover } from "@/components/platforms-growth-chart";
+import { type Metric, formatCompactMetric, formatMetric, metricRatio, metricSign, percentMetric, safeChartNumber } from "@/lib/metrics";
+import {
+  type AccountOverview, type Overview, PLATFORM_COLORS, PLATFORM_LABELS, PLATFORM_ORDER, DEFAULT_PLATFORM, percentChange, profileUrl, sumKnown,
+} from "@/lib/platforms";
+
+type PostKey = "likes" | "comments" | "shares";
+type MetricKey = "followers" | "views" | PostKey;
+const METRICS: { key: MetricKey; label: string; color: string; chart: string; daily: string }[] = [
+  { key: "followers", label: "ผู้ติดตาม", color: "var(--chart-4)", chart: "ผู้ติดตามเพิ่มสุทธิรายวัน", daily: "เทียบกับวันก่อนหน้าที่มีการบันทึก" },
+  { key: "views", label: "ยอดวิวที่ได้", color: "var(--chart-1)", chart: "ยอดวิวที่ได้รายวัน", daily: "ยอดที่เพิ่มขึ้นของทุกโพสต์ นับในวันที่ระบบวัดได้" },
+  { key: "likes", label: "ไลก์", color: "var(--chart-3)", chart: "ไลก์รายวัน", daily: "รวมตามวันที่เผยแพร่โพสต์ จากสถิติล่าสุดของแต่ละโพสต์" },
+  { key: "comments", label: "คอมเมนต์", color: "var(--chart-5)", chart: "คอมเมนต์รายวัน", daily: "รวมตามวันที่เผยแพร่โพสต์ จากสถิติล่าสุดของแต่ละโพสต์" },
+  { key: "shares", label: "แชร์", color: "var(--chart-2)", chart: "แชร์รายวัน", daily: "รวมตามวันที่เผยแพร่โพสต์ จากสถิติล่าสุดของแต่ละโพสต์" },
+];
+
+const shortDate = (value: string, year = false) => new Date(`${value}T12:00:00+07:00`)
+  .toLocaleDateString("th-TH", { day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}), timeZone: "Asia/Bangkok" });
+const shiftDate = (date: string, days: number) => {
+  const value = new Date(`${date}T12:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+};
+const signed = (value: Metric) => metricSign(value) > 0 ? `+${formatMetric(value)}` : formatMetric(value);
+const changeClass = (value: Metric) => metricSign(value) > 0 ? "text-success" : metricSign(value) < 0 ? "text-destructive" : "text-muted-foreground";
+const names = (platforms: string[]) => platforms.map(platform => PLATFORM_LABELS[platform] ?? platform).join(", ");
+const panel = "rounded-3xl border border-border bg-card";
+
+function PlatformName({ platform }: { platform: string }) {
+  return <span className="inline-flex items-center gap-2 font-semibold">
+    <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: PLATFORM_COLORS[platform] }} />
+    {PLATFORM_LABELS[platform] ?? platform}
+  </span>;
+}
+
+/** A compact button that opens a checklist of platforms. At least one stays ticked. */
+function PlatformFilter({ available, selected, onChange }: { available: string[]; selected: string[]; onChange: (next: string[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
+    // On the document, so Escape still closes after a disabled control has dropped focus.
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setOpen(false); trigger.current?.focus(); } };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
+  }, [open]);
+  const all = selected.length === available.length;
+  const label = all ? "ทุกแพลตฟอร์ม" : selected.length === 1 ? PLATFORM_LABELS[selected[0]] ?? selected[0] : `${selected.length} แพลตฟอร์ม`;
+  const toggle = (platform: string) => {
+    const next = selected.includes(platform) ? selected.filter(item => item !== platform) : [...selected, platform];
+    if (next.length) onChange(available.filter(item => next.includes(item)));
+  };
+  return <div ref={root} className="relative">
+    <button ref={trigger} type="button" aria-haspopup="true" aria-expanded={open} aria-controls="platform-options" onClick={() => setOpen(value => !value)}
+      className="inline-flex min-h-11 items-center gap-2.5 rounded-full border border-border bg-card px-4 text-sm font-semibold hover:border-input">
+      <span aria-hidden="true" className="flex -space-x-1">
+        {selected.map(platform => <span key={platform} className="h-2.5 w-2.5 rounded-full ring-2 ring-card" style={{ background: PLATFORM_COLORS[platform] }} />)}
+      </span>
+      <span><span className="sr-only">แพลตฟอร์ม: </span>{label}</span>
+      <ChevronDown size={16} aria-hidden="true" className={`text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} />
+    </button>
+    {open && <div id="platform-options" role="group" aria-label="เลือกแพลตฟอร์ม"
+      className="absolute left-0 z-30 mt-2 w-60 rounded-2xl border border-border bg-popover p-2 shadow-xl shadow-black/30">
+      {available.map(platform => {
+        const on = selected.includes(platform);
+        return <label key={platform} className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 text-sm hover:bg-secondary ${on ? "text-foreground" : "text-muted-foreground"}`}>
+          <input type="checkbox" checked={on} disabled={on && selected.length === 1} onChange={() => toggle(platform)}
+            className="h-4 w-4 accent-[var(--action)] disabled:opacity-60" />
+          <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full" style={{ background: PLATFORM_COLORS[platform] }} />
+          <span className="font-medium">{PLATFORM_LABELS[platform] ?? platform}</span>
+        </label>;
+      })}
+      <div className="mt-1 border-t border-border pt-1">
+        <button type="button" disabled={all} onClick={() => onChange(available)}
+          className="flex min-h-11 w-full items-center rounded-xl px-3 text-sm text-primary hover:bg-secondary disabled:text-muted-foreground disabled:hover:bg-transparent">
+          เลือกทั้งหมด
+        </button>
+      </div>
+    </div>}
+  </div>;
+}
+
+/** Who the numbers belong to. One account gets a full profile line; several get a card each, which narrows the page to it. */
+function ProfileStrip({ accounts, onFocus }: { accounts: AccountOverview[]; onFocus: (platform: string) => void }) {
+  if (accounts.length === 1) {
+    const { account, latest } = accounts[0];
+    const name = account.display_name ?? account.handle;
+    return <section aria-label="บัญชีที่แสดง" className="flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
+      <div className="flex min-w-0 items-center gap-4">
+        <AccountAvatar src={account.avatar_url} name={name} size="lg" platform={account.platform} />
+        <div className="min-w-0">
+          <h2 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+            <span className="truncate">{name}</span>
+            {account.is_verified && <BadgeCheck size={18} className="shrink-0 text-primary" aria-label="บัญชียืนยันแล้ว" />}
+          </h2>
+          <a href={profileUrl(account.platform, account.handle)} target="_blank" rel="noopener noreferrer"
+            className="mt-0.5 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-primary">
+            @{account.handle} บน {PLATFORM_LABELS[account.platform] ?? account.platform}<ArrowUpRight size={14} aria-hidden="true" />
+          </a>
+        </div>
+      </div>
+      <dl className="flex flex-wrap gap-x-8 gap-y-3">
+        {([["ผู้ติดตาม", latest?.followers], ["ไลก์สะสม", latest?.likes], ["โพสต์", latest?.posts_count]] as const)
+          .filter(([, value]) => value != null).map(([label, value]) => <div key={label}>
+            <dt className="text-xs text-muted-foreground">{label}</dt>
+            <dd className="font-display text-xl font-bold tabular-nums" title={formatMetric(value ?? null)}>{formatCompactMetric(value ?? null)}</dd>
+          </div>)}
+        {latest && <div>
+          <dt className="text-xs text-muted-foreground">อัปเดตล่าสุด</dt>
+          <dd className="pt-1 text-sm tabular-nums">{new Date(latest.fetched_at).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" })}</dd>
+        </div>}
+      </dl>
+    </section>;
+  }
+  return <section aria-label="บัญชีที่แสดง" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    {accounts.map(({ account, latest, followersChange }) => {
+      const name = account.display_name ?? account.handle;
+      return <button key={account.id} type="button" onClick={() => onFocus(account.platform)}
+        aria-label={`ดูเฉพาะ ${PLATFORM_LABELS[account.platform] ?? account.platform} @${account.handle}`}
+        className="flex min-w-0 items-center gap-3 rounded-2xl border border-border bg-card p-3 text-left hover:border-input">
+        <AccountAvatar src={account.avatar_url} name={name} platform={account.platform} />
+        <span className="min-w-0">
+          <span className="block truncate text-sm font-semibold">{PLATFORM_LABELS[account.platform] ?? account.platform}</span>
+          <span className="block truncate text-xs text-muted-foreground">@{account.handle}</span>
+          <span className="mt-1 block text-sm tabular-nums">
+            <span className="font-display font-bold">{formatCompactMetric(latest?.followers ?? null)}</span>
+            {followersChange !== null && <span className={`ml-2 text-xs font-semibold ${changeClass(followersChange)}`}>{signed(followersChange)}</span>}
+          </span>
+        </span>
+      </button>;
+    })}
+  </section>;
+}
+
+function AccountAvatar({ src, name, size = "md", platform }: { src: string | null; name: string; size?: "md" | "lg"; platform?: string }) {
+  const [failed, setFailed] = useState(false);
+  const box = size === "lg" ? "h-16 w-16 text-xl" : "h-10 w-10 text-sm";
+  return <span className="relative shrink-0">
+    <span className={`flex ${box} items-center justify-center overflow-hidden rounded-full border border-border bg-secondary font-semibold`}>
+      {src && !failed /* eslint-disable-next-line @next/next/no-img-element */
+        ? <img src={src} alt="" width={size === "lg" ? 64 : 40} height={size === "lg" ? 64 : 40} referrerPolicy="no-referrer" onError={() => setFailed(true)} className="h-full w-full object-cover" />
+        : name.charAt(0).toUpperCase()}
+    </span>
+    {platform && <span aria-hidden="true" className={`absolute -right-0.5 -bottom-0.5 rounded-full ring-2 ring-background ${size === "lg" ? "h-4 w-4" : "h-3 w-3"}`}
+      style={{ background: PLATFORM_COLORS[platform] }} />}
+  </span>;
+}
+
+const average = (sum: Metric, count: number) => {
+  const value = metricRatio(sum, count ? String(count) : null, 1, 0);
+  return value === "—" ? value : formatMetric(value);
+};
+
+const B = ({ children }: { children: React.ReactNode }) => <strong className="font-semibold text-foreground">{children}</strong>;
+const clip = (text: string, length = 42) => text.length > length ? `${text.slice(0, length).trim()}…` : text;
+
+/** What changed in the period, in a few plain sentences built from the numbers on the page. Nothing is guessed: a sentence
+ *  whose figures are missing is left out. */
+function Summary({ days, views, viewsChange, viewsPartial, followers, previousFollowers, published, previousPublished, er, previousEr, driver }: {
+  days: number; views: Metric; viewsChange: string | null; viewsPartial: boolean; followers: Metric; previousFollowers: Metric;
+  published: number; previousPublished: number | null; er: string; previousEr: string;
+  driver: { caption: string; platform: string; gained: Metric; share: string } | null;
+}) {
+  const direction = (value: string | null, up: string, down: string) => value === null || Number(value) === 0 ? null : Number(value) > 0 ? up : down;
+  const lines: React.ReactNode[] = [];
+  if (views !== null) {
+    const way = direction(viewsChange, "เพิ่มขึ้น", "ลดลง");
+    lines.push(<>ได้ยอดวิว <B>{formatCompactMetric(views)}</B>{way && <> {way} <B>{viewsChange!.replace("-", "")}%</B> จาก {days} วันก่อนหน้า</>}
+      {viewsPartial && " (ยังวัดไม่ครบทุกวัน)"}</>);
+  }
+  if (followers !== null) {
+    const diff = previousFollowers === null ? null : String(Number(followers) - Number(previousFollowers));
+    const way = direction(diff, "มากกว่า", "น้อยกว่า");
+    lines.push(<>ผู้ติดตามเพิ่มสุทธิ <B>{signed(followers)}</B> คน{way && <> {way}ช่วงก่อนหน้า ({signed(previousFollowers)})</>}</>);
+  }
+  if (published > 0) {
+    const erDiff = er === "—" || previousEr === "—" ? null : (Number(er) - Number(previousEr)).toFixed(2);
+    const way = direction(erDiff, "สูงขึ้น", "ต่ำลง");
+    lines.push(<>โพสต์ใหม่ <B>{published}</B> โพสต์{previousPublished !== null && previousPublished !== published && ` (ช่วงก่อน ${previousPublished})`}
+      {er !== "—" && <> ER <B>{er}%</B>{way && <> {way} {erDiff!.replace("-", "")} จุดจากช่วงก่อน</>}</>}</>);
+  } else lines.push(<>ไม่มีโพสต์ใหม่ในช่วงนี้</>);
+  if (driver) lines.push(<>โพสต์ “{clip(driver.caption)}” บน {PLATFORM_LABELS[driver.platform] ?? driver.platform} ได้วิวเพิ่ม <B>{formatCompactMetric(driver.gained)}</B> คิดเป็น <B>{driver.share}%</B> ของยอดวิวที่ได้ทั้งหมด</>);
+  // One flowing paragraph beside the filter, so the figures below stay where they were.
+  return <p aria-label={`สรุป ${days} วันนี้`} className="min-w-0 flex-1 text-sm leading-6 text-muted-foreground md:pt-2.5">
+    {lines.map((line, index) => <span key={index}>{index > 0 && <span aria-hidden="true" className="mx-2 text-border">|</span>}{line}</span>)}
+  </p>;
+}
+
+/** For one account: how its posts published in the period did, and the one that did best. */
+function NewPostsPanel({ item }: { item: AccountOverview }) {
+  const { posts, countsShares } = item;
+  const best = item.topPosts[0];
+  const rows: [string, string][] = [
+    ["วิวมัธยฐานต่อโพสต์", formatMetric(posts.median_views)],
+    ["วิวเฉลี่ยต่อโพสต์", average(posts.views, posts.measured)],
+    ["Engagement rate", percentMetric(posts.engagement_rate)],
+    ["แชร์ต่อ 1,000 วิว", countsShares ? metricRatio(posts.shares, posts.views, 1000, 1) : "—"],
+    ["ไลก์เฉลี่ยต่อโพสต์", average(posts.likes, posts.measured)],
+  ];
+  return <div className="min-w-0 border-t border-border p-5 sm:p-6 xl:border-t-0 xl:border-l" aria-labelledby="new-posts" role="group">
+    <div className="flex items-baseline justify-between gap-2">
+      <h2 id="new-posts" className="text-lg font-semibold">ผลตอบรับของโพสต์ใหม่</h2>
+      <span className="text-xs text-muted-foreground tabular-nums">{posts.published} โพสต์ มีสถิติ {posts.measured}</span>
+    </div>
+    {posts.published === 0
+      ? <p className="py-10 text-center text-sm text-muted-foreground">ไม่มีโพสต์ที่เผยแพร่ในช่วงนี้</p>
+      : <>
+        <dl className="mt-3 divide-y divide-border">
+          {rows.map(([label, value]) => <div key={label} className="flex items-baseline justify-between gap-3 py-2.5">
+            <dt className="text-sm text-muted-foreground">{label}</dt>
+            <dd className="font-display text-base font-bold tabular-nums">{value}</dd>
+          </div>)}
+        </dl>
+        {best && <div className="mt-4 border-t border-border pt-4">
+          <p className="text-xs text-muted-foreground">โพสต์ที่ได้วิวมากที่สุด</p>
+          <div className="mt-2 flex items-start gap-3">
+            <PostCover src={best.thumbnail_url} />
+            <div className="min-w-0 flex-1">
+              {best.url
+                ? <a href={best.url} target="_blank" rel="noopener noreferrer" className="line-clamp-2 text-sm hover:text-primary">{best.caption || "ไม่มีคำบรรยาย"}</a>
+                : <p className="line-clamp-2 text-sm">{best.caption || "ไม่มีคำบรรยาย"}</p>}
+              <p className="mt-1 font-display text-sm font-bold tabular-nums">{formatCompactMetric(best.views)} วิว
+                <span className="ml-2 font-sans text-xs font-normal text-muted-foreground">ER {percentMetric(best.engagement_rate)}</span></p>
+            </div>
+          </div>
+        </div>}
+        <p className="mt-4 text-xs leading-5 text-muted-foreground">ค่าเฉลี่ยสูงกว่ามัธยฐานมาก แปลว่ามีโพสต์ไม่กี่โพสต์ที่ดึงยอดรวมขึ้น</p>
+      </>}
+  </div>;
+}
+
+/** Net follower change on each day with a snapshot, against the account's previous snapshot in the window. */
+function followerDays(item: AccountOverview): Map<string, number> {
+  const days = new Map<string, number>();
+  let previous: number | null = null;
+  for (const row of item.history) {
+    const followers = safeChartNumber(row.followers);
+    if (followers === null) continue;
+    if (previous !== null) days.set(row.date, followers - previous);
+    previous = followers;
+  }
+  return days;
+}
+
+function Change({ value }: { value: string | null }) {
+  if (value === null) return <span className="text-xs text-muted-foreground">—</span>;
+  const sign = metricSign(value);
+  return <span className={`text-xs font-semibold tabular-nums ${sign > 0 ? "text-success" : sign < 0 ? "text-destructive" : "text-muted-foreground"}`}>
+    {sign > 0 ? "▲" : sign < 0 ? "▼" : ""} {value.replace("-", "")}%
+  </span>;
+}
+
+function Sparkline({ values, color }: { values: { date: string; value: number }[]; color: string }) {
+  const points = values.reduce<{ date: string; value: number }[]>(
+    (sum, point) => [...sum, { date: point.date, value: (sum.at(-1)?.value ?? 0) + point.value }], []);
+  return <div className="h-8 w-full" aria-hidden="true">
+    <ResponsiveContainer width="100%" height="100%">
+      <AreaChart data={points} margin={{ top: 2, right: 0, bottom: 0, left: 0 }}>
+        <Area type="monotone" dataKey="value" stroke={color} fill={color} fillOpacity={0.12} strokeWidth={1.5} isAnimationActive={false} />
+      </AreaChart>
+    </ResponsiveContainer>
+  </div>;
+}
+
+export function PlatformsOverview({ overview, initialPlatforms, youtubeVideosHref }: { overview: Overview; initialPlatforms: string[] | null; youtubeVideosHref?: string }) {
+  const available = PLATFORM_ORDER.filter(platform => overview.accounts.some(item => item.account.platform === platform));
+  const [selected, setSelected] = useState<string[]>(() => {
+    const chosen = available.filter(platform => initialPlatforms?.includes(platform));
+    if (chosen.length) return chosen;
+    return available.includes(DEFAULT_PLATFORM) ? [DEFAULT_PLATFORM] : [...available];
+  });
+  const [ranking, setRanking] = useState<"published" | "gainers">("published");
+  const [metric, setMetric] = useState<MetricKey>("views");
+
+  const choose = (next: string[]) => {
+    setSelected(next);
+    // The data is already loaded; only the address changes so the view can be shared or reloaded.
+    const isDefault = next.length === 1 && next[0] === DEFAULT_PLATFORM;
+    const value = next.length === available.length ? "all" : next.join(",");
+    const params = new URLSearchParams(window.location.search);
+    if (isDefault) params.delete("platforms"); else params.set("platforms", value);
+    const query = params.toString().replaceAll("%2C", ",");
+    window.history.replaceState(null, "", query ? `/?${query}` : "/");
+  };
+
+  const accounts = overview.accounts.filter(item => selected.includes(item.account.platform));
+  const start = overview.from;
+  const dates = useMemo(() => Array.from({ length: overview.days }, (_, index) => shiftDate(start, index)), [start, overview.days]);
+  // Weeks start on Monday; the first and last may hold fewer days of the period.
+  const weeks = useMemo(() => {
+    const groups: { key: string; dates: string[] }[] = [];
+    for (const date of dates) {
+      const weekday = (new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7;
+      const key = shiftDate(date, -weekday);
+      if (groups.at(-1)?.key === key) groups.at(-1)!.dates.push(date); else groups.push({ key, dates: [date] });
+    }
+    return groups;
+  }, [dates]);
+  const [weekly, setWeekly] = useState(overview.days > 45);
+  const followerChanges = useMemo(() => new Map(overview.accounts.map(item => [item.account.id, followerDays(item)])), [overview]);
+
+  /** One account's value of a metric for the whole period: followers now, views gained, or post totals. */
+  const accountValue = (item: AccountOverview, key: MetricKey): Metric =>
+    key === "followers" ? item.latest?.followers ?? null : key === "views" ? item.viewGains.views : item.posts[key];
+  const total = (key: MetricKey) => sumKnown(accounts.map(item => accountValue(item, key)));
+  const dailyValue = (item: AccountOverview, date: string, key: MetricKey) =>
+    key === "followers" ? followerChanges.get(item.account.id)?.get(date) ?? 0
+      : key === "views" ? safeChartNumber(item.viewGains.daily.find(row => row.date === date)?.views ?? null) ?? 0
+        : safeChartNumber(item.daily.find(row => row.date === date)?.[key] ?? null) ?? 0;
+
+  // Changes compare the same accounts in both periods: an account without the earlier figure is left out.
+  const compare = (current: (item: AccountOverview) => Metric, previous: (item: AccountOverview) => Metric) => {
+    const both = accounts.filter(item => current(item) !== null && previous(item) !== null);
+    return both.length ? percentChange(sumKnown(both.map(current)), sumKnown(both.map(previous))) : null;
+  };
+  const change = (key: MetricKey) => key === "followers" ? null
+    : key === "views" ? compare(item => item.viewGains.views, item => item.previousViewGains)
+      : compare(item => item.previous ? item.posts[key as PostKey] : null, item => item.previous?.[key as PostKey] ?? null);
+  const compared = accounts.filter(item => item.previous !== null);
+  const previousMissing = [...new Set(accounts.filter(item => item.previous === null).map(item => item.account.platform))];
+  const noShares = [...new Set(accounts.filter(item => !item.countsShares).map(item => item.account.platform))];
+  const noFollowers = [...new Set(accounts.filter(item => item.latest?.followers == null).map(item => item.account.platform))];
+  const followersGained = sumKnown(accounts.map(item => item.followersChange));
+  const previousFollowersGained = sumKnown(accounts.filter(item => item.followersChange !== null).map(item => item.previousFollowersChange));
+  // Platforms whose daily post statistics do not yet cover the period: their view gains are partial.
+  const partialViews = accounts.filter(item => item.viewGains.measuredDays < Math.min(overview.days, item.retentionDays ?? overview.days));
+
+  const chart = weekly
+    ? weeks.map(week => Object.fromEntries([["date", week.key], ["first", week.dates[0]], ["last", week.dates.at(-1)!], ["count", week.dates.length],
+      ...accounts.map(item => [`a${item.account.id}`, week.dates.reduce((sum, date) => sum + dailyValue(item, date, metric), 0)])]))
+    : dates.map(date => Object.fromEntries([["date", date],
+      ...accounts.map(item => [`a${item.account.id}`, dailyValue(item, date, metric)])]));
+  const partialWeeks = weekly && weeks.some(week => week.dates.length < 7);
+  const bucketLabel = (date: string, long = false) => {
+    if (!weekly) return shortDate(date, long);
+    const week = weeks.find(item => item.key === date);
+    if (!week) return shortDate(date, long);
+    const first = week.dates[0], last = week.dates.at(-1)!;
+    const days = week.dates.length < 7 && long ? ` (มีข้อมูล ${week.dates.length} วัน)` : "";
+    return first === last ? `${shortDate(first, long)}${days}` : `${shortDate(first)} – ${shortDate(last, long)}${days}`;
+  };
+  const chartTotal = (key: MetricKey) => dates.map(date => ({ date, value: accounts.reduce((sum, item) => sum + dailyValue(item, date, key), 0) }));
+  const metricInfo = METRICS.find(item => item.key === metric)!;
+
+  const er = metricRatio(sumKnown(accounts.map(item => item.posts.rated_interactions)), sumKnown(accounts.map(item => item.posts.rated_views)));
+  const previousEr = compared.length === 0 ? "—" : metricRatio(sumKnown(compared.map(item => item.previous!.rated_interactions)),
+    sumKnown(compared.map(item => item.previous!.rated_views)));
+  const byPlatform = selected.map(platform => ({
+    platform, value: sumKnown(accounts.filter(item => item.account.platform === platform).map(item => accountValue(item, metric))),
+  }));
+  const platformTotal = sumKnown(byPlatform.map(item => item.value));
+  const topPosts = accounts.flatMap(item => item.topPosts.map(post => ({ ...post, platform: item.account.platform, handle: item.account.handle })))
+    .sort((a, b) => (safeChartNumber(b.views) ?? 0) - (safeChartNumber(a.views) ?? 0)).slice(0, 8);
+  const topGainers = accounts.flatMap(item => item.topGainers.map(post => ({ ...post, platform: item.account.platform, handle: item.account.handle })))
+    .sort((a, b) => (safeChartNumber(b.views_gained) ?? 0) - (safeChartNumber(a.views_gained) ?? 0)).slice(0, 8);
+  const limited = accounts.filter(item => item.retentionDays !== null && item.retentionDays < overview.days);
+  const ranked = ranking === "published" ? topPosts : topGainers;
+  const shares = byPlatform.map(item => ({ ...item, share: metricRatio(item.value, platformTotal, 100, 0) }));
+  const viewsGained = total("views");
+  const best = topGainers[0];
+  const bestShare = best ? metricRatio(best.views_gained, viewsGained, 100, 0) : "—";
+  // Only worth a sentence when one post carried a noticeable part of the period.
+  const driver = best && bestShare !== "—" && Number(bestShare) >= 10
+    ? { caption: best.caption || "ไม่มีคำบรรยาย", platform: best.platform, gained: best.views_gained, share: bestShare } : null;
+
+  return <div className="space-y-8">
+    <ProfileStrip accounts={accounts} onFocus={platform => choose([platform])} />
+    <div className="flex flex-col gap-x-6 gap-y-3 border-t border-border pt-6 md:flex-row md:items-start">
+      <div className="shrink-0"><PlatformFilter available={available} selected={selected} onChange={choose} /></div>
+      <Summary days={overview.days} views={viewsGained} viewsChange={change("views")} viewsPartial={partialViews.length > 0}
+        followers={followersGained} previousFollowers={previousFollowersGained}
+        published={accounts.reduce((sum, item) => sum + item.posts.published, 0)}
+        previousPublished={compared.length === accounts.length && compared.length ? compared.reduce((sum, item) => sum + item.previous!.published, 0) : null}
+        er={er} previousEr={previousEr} driver={driver} />
+    </div>
+
+    {/* The instrument: picking a figure in the strip redraws the daily chart and the platform split below it. */}
+    <div className="space-y-3">
+      <section aria-label="สรุปสถิติ" className={`${panel} overflow-hidden`}>
+        <div className="grid grid-cols-2 gap-px border-b border-border bg-border sm:grid-cols-3 xl:grid-cols-6">
+          {METRICS.map(item => {
+            const value = total(item.key);
+            const active = metric === item.key;
+            const missing = item.key === "shares" && noShares.length > 0;
+            return <button key={item.key} type="button" aria-pressed={active} onClick={() => setMetric(item.key)}
+              className={`group relative flex min-w-0 flex-col p-4 text-left transition-colors sm:p-5 ${active ? "bg-[#223042]" : "bg-card hover:bg-[#1f2a38]"}`}>
+              <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[3px] transition-opacity"
+                style={{ background: item.color, opacity: active ? 1 : 0 }} />
+              <span className={`text-sm ${active ? "text-foreground" : "text-muted-foreground"}`}>{item.label}</span>
+              <span className="mt-1 font-display text-[1.75rem] font-bold leading-tight tracking-tight tabular-nums sm:text-[2rem]" title={formatMetric(value)}>
+                {formatCompactMetric(value)}
+              </span>
+              <span className="mt-1 min-h-5">
+                {item.key === "followers"
+                  ? <span className={`text-xs font-semibold tabular-nums ${changeClass(followersGained)}`}>{signed(followersGained)} ในช่วงนี้</span>
+                  : <Change value={change(item.key)} />}
+              </span>
+              <span className="mt-3"><Sparkline values={chartTotal(item.key)} color={item.color} /></span>
+              {item.key === "followers" && previousFollowersGained !== null &&
+                <span className="mt-2 text-xs text-muted-foreground">{overview.days} วันก่อนหน้า {signed(previousFollowersGained)}</span>}
+              {item.key === "followers" && noFollowers.length > 0 &&
+                <span className="mt-1 text-xs text-muted-foreground">ไม่รวม {names(noFollowers)} (ยังไม่มีข้อมูล)</span>}
+              {missing && <span className="mt-2 text-xs text-muted-foreground">ไม่รวม {names(noShares)}</span>}
+            </button>;
+          })}
+          <div className="flex min-w-0 flex-col bg-card p-4 sm:p-5">
+            <span className="text-sm text-muted-foreground">Engagement rate</span>
+            <span className="mt-1 font-display text-[1.75rem] font-bold leading-tight tracking-tight tabular-nums sm:text-[2rem]">{er === "—" ? er : `${er}%`}</span>
+            <span className="mt-1 text-xs text-muted-foreground">{overview.days} วันก่อนหน้า {previousEr === "—" ? "—" : `${previousEr}%`}</span>
+            <span className="mt-auto pt-3 text-xs leading-5 text-muted-foreground">(ไลก์ + คอมเมนต์ + แชร์) ÷ วิว</span>
+          </div>
+        </div>
+
+        <div className="grid xl:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)]">
+          <div className="min-w-0 p-5 sm:p-6" aria-labelledby="daily-metric" role="group">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <h2 id="daily-metric" className="flex items-center gap-2 text-lg font-semibold">
+                <span aria-hidden="true" className="h-3 w-3 rounded-sm" style={{ background: metricInfo.color }} />{weekly ? metricInfo.chart.replace("รายวัน", "รายสัปดาห์") : metricInfo.chart}
+              </h2>
+              <div className="flex rounded-full border border-border p-0.5" role="group" aria-label="รวมกราฟ">
+                {([[false, "รายวัน"], [true, "รายสัปดาห์"]] as const).map(([value, label]) =>
+                  <button key={label} type="button" aria-pressed={weekly === value} onClick={() => setWeekly(value)}
+                    className={`min-h-9 rounded-full px-3 text-xs font-semibold ${weekly === value ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+                    {label}
+                  </button>)}
+              </div>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">{metricInfo.daily}{partialWeeks && " สัปดาห์แรกหรือสุดท้ายมีข้อมูลไม่ครบ 7 วัน"}</p>
+            <div className="mt-5 h-64 sm:h-72">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chart} margin={{ top: 4, right: 4, bottom: 0, left: 0 }} barCategoryGap="18%">
+                  <CartesianGrid stroke="var(--border)" strokeDasharray="2 6" vertical={false} />
+                  <XAxis dataKey="date" tickFormatter={value => bucketLabel(String(value))} stroke="var(--muted-foreground)" tick={{ fontSize: 11 }}
+                    tickLine={false} axisLine={{ stroke: "var(--border)" }} minTickGap={20} />
+                  <YAxis tickFormatter={value => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(Number(value))}
+                    stroke="var(--muted-foreground)" tick={{ fontSize: 11 }} tickLine={false} axisLine={false} width={44} allowDecimals={false} />
+                  <Tooltip cursor={{ fill: "var(--primary)", fillOpacity: 0.06 }} labelFormatter={value => bucketLabel(String(value), true)}
+                    formatter={(value, name) => [typeof value === "number" ? value.toLocaleString("th-TH") : "—",
+                      PLATFORM_LABELS[accounts.find(item => `a${item.account.id}` === name)?.account.platform ?? ""] ?? String(name)]}
+                    contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 12, color: "var(--foreground)" }} />
+                  {accounts.map(item => <Bar key={item.account.id} dataKey={`a${item.account.id}`} stackId="posts"
+                    fill={PLATFORM_COLORS[item.account.platform]} isAnimationActive={false} />)}
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          {accounts.length === 1 ? <NewPostsPanel item={accounts[0]} /> : <>
+          <div className="min-w-0 border-t border-border p-5 sm:p-6 xl:border-t-0 xl:border-l" aria-labelledby="by-platform" role="group">
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 id="by-platform" className="text-lg font-semibold">แยกตามแพลตฟอร์ม</h2>
+              <span className="text-xs text-muted-foreground">{metricInfo.label}</span>
+            </div>
+            <p className="mt-4 font-display text-3xl font-bold tracking-tight tabular-nums" title={formatMetric(platformTotal)}>{formatCompactMetric(platformTotal)}</p>
+            <div className="mt-3 flex h-3 gap-0.5 overflow-hidden rounded-full bg-secondary" aria-hidden="true">
+              {shares.map(item => item.share !== "—" && Number(item.share) > 0 &&
+                <span key={item.platform} className="h-full first:rounded-l-full last:rounded-r-full" style={{ flexGrow: Number(item.share), background: PLATFORM_COLORS[item.platform] }} />)}
+            </div>
+            <ul className="mt-5 divide-y divide-border">
+              {shares.map(item => <li key={item.platform} className="flex items-baseline justify-between gap-3 py-3 text-sm first:pt-0">
+                <PlatformName platform={item.platform} />
+                <span className="tabular-nums">
+                  <span className="font-display font-semibold">{formatCompactMetric(item.value)}</span>
+                  <span className="ml-2 inline-block w-10 text-right text-xs text-muted-foreground">{item.share === "—" ? "—" : `${item.share}%`}</span>
+                </span>
+              </li>)}
+            </ul>
+            <p className="mt-4 text-xs leading-5 text-muted-foreground">
+              แต่ละแพลตฟอร์มให้สถิติต่างกัน {noShares.length > 0 && `${names(noShares)} ไม่เปิดเผยยอดแชร์ `}ยอดวิวแต่ละแพลตฟอร์มก็นับไม่เหมือนกัน
+            </p>
+          </div>
+          </>}
+        </div>
+      </section>
+
+      <div className="max-w-4xl space-y-2 px-1 text-xs leading-5 text-muted-foreground">
+        {partialViews.length > 0 && <p className="flex gap-2 text-warning">
+          <TriangleAlert size={15} aria-hidden="true" className="mt-0.5 shrink-0" />
+          <span>
+            ยอดวิวที่ได้ยังไม่ครบ: วัดจากสถิติรายวันได้ {partialViews.map(item =>
+              `${PLATFORM_LABELS[item.account.platform]} ${item.viewGains.measuredDays}/${Math.min(overview.days, item.retentionDays ?? overview.days)} วัน`).join(", ")}
+            {" "}ตัวเลขจะครบขึ้นเมื่อมีการ sync ทุกวัน
+          </span>
+        </p>}
+        <p>
+          ลูกศรเทียบกับ {overview.days} วันก่อนหน้า{previousMissing.length > 0 && ` (ไม่รวม ${names(previousMissing)} ซึ่งเก็บข้อมูลย้อนหลังไม่ถึง)`}
+          {" "}ยอดวิวที่ได้ คือวิวที่เพิ่มขึ้นของทุกโพสต์ในช่วงนี้ ส่วนไลก์ คอมเมนต์ แชร์ และ ER นับจากโพสต์ที่เผยแพร่ในช่วงนี้
+        </p>
+      </div>
+    </div>
+
+    <section className={panel} aria-labelledby="platforms-table">
+      <div className="p-5 sm:px-6">
+        <h2 id="platforms-table" className="text-lg font-semibold">เทียบทุกบัญชี</h2>
+        <p className="mt-1 max-w-3xl text-xs leading-5 text-muted-foreground">ผู้ติดตามล่าสุด การเปลี่ยนแปลงในช่วงนี้ ยอดวิวที่ได้ และสถิติของโพสต์ที่เผยแพร่ในช่วงนี้ มัธยฐานช่วยลดผลของโพสต์ไวรัล</p>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead><tr className="border-y border-border bg-muted text-left text-xs text-muted-foreground">
+            {["บัญชี", "ผู้ติดตาม", "เปลี่ยนแปลง", "ยอดวิวที่ได้", "โพสต์ใหม่", "วิวมัธยฐานโพสต์ใหม่", "Engagement rate"].map((label, index) =>
+              <th key={label} scope="col" className={`whitespace-nowrap px-4 py-2.5 font-medium sm:px-6 ${index ? "text-right" : ""}`}>{label}</th>)}
+          </tr></thead>
+          <tbody>{accounts.map(item => <tr key={item.account.id} className="border-b border-border last:border-0">
+            <th scope="row" className="relative min-w-56 py-4 pr-4 pl-5 text-left font-normal sm:pr-6 sm:pl-7">
+              <span aria-hidden="true" className="absolute inset-y-3 left-0 w-[3px] rounded-r-full" style={{ background: PLATFORM_COLORS[item.account.platform] }} />
+              <span className="flex items-center gap-3">
+                <AccountAvatar src={item.account.avatar_url} name={item.account.display_name ?? item.account.handle} />
+                <span className="min-w-0">
+                  <span className="font-semibold">{PLATFORM_LABELS[item.account.platform] ?? item.account.platform}</span>
+                  <a href={profileUrl(item.account.platform, item.account.handle)} target="_blank" rel="noopener noreferrer"
+                    className="mt-0.5 block truncate text-xs text-muted-foreground hover:text-primary">
+                    {item.account.display_name ?? item.account.handle} @{item.account.handle} ↗
+                  </a>
+                  {item.latest?.posts_count != null && <span className="text-xs text-muted-foreground">{formatMetric(item.latest.posts_count)} โพสต์</span>}
+                  {item.account.platform === "youtube" && youtubeVideosHref &&
+                    <Link href={youtubeVideosHref} className="ml-2 text-xs text-primary hover:underline">รายการวิดีโอ</Link>}
+                </span>
+              </span>
+            </th>
+            <td className="whitespace-nowrap px-4 py-4 text-right font-display text-base font-bold tabular-nums sm:px-6">{formatMetric(item.latest?.followers)}</td>
+            <td className="whitespace-nowrap px-4 py-4 text-right tabular-nums sm:px-6">
+              <span className={`font-display font-semibold ${changeClass(item.followersChange)}`}>{signed(item.followersChange)}</span>
+              {item.followersBaselineDate && <p className="text-xs text-muted-foreground">จาก {shortDate(item.followersBaselineDate, true)}</p>}
+            </td>
+            <td className="whitespace-nowrap px-4 py-4 text-right font-display tabular-nums sm:px-6">
+              {formatMetric(item.viewGains.views)}
+              <p className="font-sans text-xs text-muted-foreground">วัดได้ {item.viewGains.measuredDays} วัน</p>
+            </td>
+            <td className="whitespace-nowrap px-4 py-4 text-right font-display tabular-nums sm:px-6">{formatMetric(item.posts.published)}</td>
+            <td className="whitespace-nowrap px-4 py-4 text-right font-display tabular-nums sm:px-6">{formatMetric(item.posts.median_views)}</td>
+            <td className="min-w-32 px-4 py-4 text-right tabular-nums sm:px-6">
+              <span className="font-display font-semibold">{percentMetric(item.posts.engagement_rate)}</span>
+              {item.posts.published > 0 && <p className="text-xs text-muted-foreground">คิดจาก {item.posts.rated} จาก {item.posts.published} โพสต์{item.countsShares ? "" : " (ไม่รวมแชร์)"}</p>}
+            </td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+      <div className="max-w-4xl space-y-1 border-t border-border p-5 text-xs leading-5 text-muted-foreground sm:px-6">
+        <p>Engagement rate = (ไลก์ + คอมเมนต์ + แชร์) ÷ ยอดวิว × 100 จากสถิติล่าสุดของแต่ละโพสต์ Instagram และ YouTube ไม่เปิดเผยยอดแชร์ จึงคิดจากไลก์และคอมเมนต์เท่านั้น</p>
+        <p>โพสต์ที่ไม่มียอดวิว (เช่น รูปภาพบน Instagram หรือโพสต์ข้อความบน Facebook) หรือแพลตฟอร์มไม่ได้ส่งยอดไลก์ คอมเมนต์ หรือแชร์มา จะไม่ถูกนำมาคิด</p>
+        {limited.map(item => <p key={item.account.id}>{PLATFORM_LABELS[item.account.platform]} เก็บข้อมูลได้ {item.retentionDays} วันตามนโยบายของแพลตฟอร์ม จึงแสดงตั้งแต่ {shortDate(item.windowStart, true)}</p>)}
+      </div>
+    </section>
+
+    <PlatformsGrowthChart series={accounts.map(item => ({
+      key: `a${item.account.id}`, platform: item.account.platform,
+      label: `${PLATFORM_LABELS[item.account.platform] ?? item.account.platform} @${item.account.handle}`, history: item.history,
+    }))} />
+
+    <section className={`${panel} p-5 sm:p-6`} aria-labelledby="platforms-top-posts">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="max-w-2xl">
+          <h2 id="platforms-top-posts" className="text-lg font-semibold">{ranking === "published" ? "โพสต์ใหม่ที่มียอดวิวสูงสุด" : "โพสต์ที่ยอดวิวเพิ่มสูงสุด"}</h2>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">{ranking === "published"
+            ? `โพสต์ที่เผยแพร่ในช่วงนี้ เรียงตามยอดสะสมล่าสุด ยอดวิวแต่ละแพลตฟอร์มนับต่างกัน ควรดู engagement rate ประกอบ`
+            : `ยอดวิวที่เพิ่มขึ้นในช่วงนี้ รวมโพสต์เก่า เฉพาะโพสต์ที่มีสถิติรายวันพอคำนวณ`}</p>
+        </div>
+        <div className="flex rounded-full border border-border p-1" role="group" aria-label="จัดอันดับโพสต์">
+          {(["published", "gainers"] as const).map(value => <button key={value} type="button" onClick={() => setRanking(value)} aria-pressed={ranking === value}
+            className={`min-h-9 rounded-full px-4 text-sm font-medium ${ranking === value ? "bg-action text-white" : "text-muted-foreground hover:text-foreground"}`}>
+            {value === "published" ? "โพสต์ใหม่" : "ยอดวิวเพิ่ม"}
+          </button>)}
+        </div>
+      </div>
+      {ranked.length === 0
+        ? <p className="py-12 text-center text-sm text-muted-foreground">{ranking === "published" ? "ยังไม่มีโพสต์ที่มียอดวิวในช่วงนี้" : "ยังไม่มีโพสต์ที่มีข้อมูลพอคำนวณยอดวิวเพิ่ม"}</p>
+        : <ol className="mt-6 gap-x-10 lg:columns-2">
+          {ranked.map((post, index) => <li key={`${post.platform}:${post.post_id}`}
+            className="flex min-w-0 break-inside-avoid items-start gap-3 border-t border-border py-4 sm:gap-4">
+            <span className={`w-6 shrink-0 pt-1 font-display font-bold tabular-nums ${index < 3 ? "text-lg text-foreground" : "text-sm text-muted-foreground"}`}>{index + 1}</span>
+            <PostCover src={post.thumbnail_url} />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs"><PlatformName platform={post.platform} /><span className="ml-2 text-muted-foreground">@{post.handle}</span></p>
+              <div className="mt-1"><ExpandableCaption text={post.caption || "ไม่มีคำบรรยาย"} href={post.url ?? undefined} /></div>
+              {post.published_at && <p className="mt-1 text-xs text-muted-foreground">
+                {new Date(post.published_at).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" })}
+              </p>}
+            </div>
+            <div className="shrink-0 text-right">
+              {"views_gained" in post
+                ? <>
+                  <p className="font-display text-lg font-bold tabular-nums text-primary">+{formatCompactMetric(post.views_gained)}<span className="ml-1 font-sans text-xs font-normal text-muted-foreground">วิว</span></p>
+                  <p className="text-xs text-muted-foreground">รวม {formatCompactMetric(post.views)}</p>
+                </>
+                : <>
+                  <p className="font-display text-lg font-bold tabular-nums">{formatCompactMetric(post.views)}<span className="ml-1 font-sans text-xs font-normal text-muted-foreground">วิว</span></p>
+                  <p className="text-xs text-muted-foreground">ER {percentMetric(post.engagement_rate)}</p>
+                </>}
+            </div>
+          </li>)}
+        </ol>}
+    </section>
+  </div>;
+}

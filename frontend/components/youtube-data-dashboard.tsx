@@ -3,14 +3,14 @@ import { DashboardPlatformSwitch } from "@/components/dashboard-platform-switch"
 import { Sidebar } from "@/components/sidebar";
 import { Topbar } from "@/components/topbar";
 import { API_BASE_URL } from "@/lib/config";
-import { formatMetric, type Metric } from "@/lib/metrics";
+import { formatMetric, percentMetric, type Metric } from "@/lib/metrics";
 
 type Account = { handle: string; display_name: string | null };
 type Snapshot = { date: string; followers: Metric; views: Metric; posts_count: Metric };
 type Summary = { account: Account; latest: Snapshot | null; postsTracked: number; retentionDays: number | null };
 type Post = {
   post_id: string; caption: string | null; url: string | null; published_date: string | null; record_date: string | null;
-  views: Metric; likes: Metric; comments: Metric;
+  views: Metric; likes: Metric; comments: Metric; engagement_rate: Metric;
 };
 type Page = { data: Post[]; pagination: { page: number; totalPages: number } };
 
@@ -66,7 +66,7 @@ export async function YouTubeDataDashboard({ handle, page }: { handle: string; p
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead><tr className="border-b border-border text-left text-muted-foreground">
-                    {["คลิป", "วันเผยแพร่", "วันที่เก็บสถิติ", "วิว", "ไลก์", "คอมเมนต์"].map(field =>
+                    {["คลิป", "วันเผยแพร่", "วันที่เก็บสถิติ", "วิว", "ไลก์", "คอมเมนต์", "ER"].map(field =>
                       <th key={field} className="whitespace-nowrap px-5 py-3" scope="col">{field}</th>)}
                   </tr></thead>
                   <tbody>{posts.data.map(row => <tr key={row.post_id} className="border-b border-border last:border-0">
@@ -77,6 +77,7 @@ export async function YouTubeDataDashboard({ handle, page }: { handle: string; p
                     <td className="whitespace-nowrap px-5 py-3">{row.record_date ?? "—"}</td>
                     {[row.views, row.likes, row.comments].map((value, index) =>
                       <td key={index} className="px-5 py-3 tabular-nums">{formatMetric(value)}</td>)}
+                    <td className="px-5 py-3 tabular-nums">{percentMetric(row.engagement_rate)}</td>
                   </tr>)}</tbody>
                 </table>
               </div>}
