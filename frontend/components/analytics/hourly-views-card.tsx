@@ -61,26 +61,18 @@ export function HourlyViewsCard({ data }: HourlyViewsCardProps) {
         </div>
 
         {/* Tab Switcher */}
-        <div className="flex items-center bg-muted/90 border border-border/90 p-1 rounded-xl shrink-0 self-start sm:self-auto">
+        <div className="flex items-center rounded-full border border-border p-0.5 shrink-0 self-start sm:self-auto">
           <button
             aria-pressed={metricTab === "views"}
             onClick={() => setMetricTab("views")}
-            className={`min-h-11 px-3 text-sm font-medium rounded-lg transition-colors ${
-              metricTab === "views"
-                ? "bg-action text-white font-bold shadow-none "
-                : "text-muted-foreground hover:text-foreground"
-            }`}
+            type="button" className="honey-tab"
           >
             ยอดวิว
           </button>
           <button
             aria-pressed={metricTab === "engagement"}
             onClick={() => setMetricTab("engagement")}
-            className={`min-h-11 px-3 text-sm font-medium rounded-lg transition-colors ${
-              metricTab === "engagement"
-                ? "bg-action text-white font-bold shadow-none "
-                : "text-muted-foreground hover:text-foreground"
-            }`}
+            type="button" className="honey-tab"
           >
             การมีส่วนร่วม
           </button>

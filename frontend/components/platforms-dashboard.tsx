@@ -39,7 +39,7 @@ export async function PlatformsDashboard({ range, platforms }: { range: Overview
         <DateRangePicker range={range} from={overview?.from} to={overview?.to} today={overview?.today} />
         {targets.length > 0 && <PlatformsSync key={key} targets={targets} placement="button" />}
       </div>}>
-        <h1 className="page-title">ภาพรวม</h1>
+        <h1 className="page-title">Overview</h1>
       </Topbar>
       <main id="main-content" tabIndex={-1} className="flex-1 space-y-12 px-4 py-7 pb-24 sm:px-6 lg:px-10">
         {overview === null && <p role="alert" className="rounded-lg border border-border bg-card p-5 text-sm">โหลดข้อมูลภาพรวมไม่สำเร็จ ตรวจช่วงวันที่ที่เลือก (ไม่เกินวันนี้ และยาวไม่เกิน 366 วัน) แล้วลองใหม่</p>}

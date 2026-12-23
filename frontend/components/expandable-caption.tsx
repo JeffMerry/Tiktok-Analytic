@@ -29,12 +29,12 @@ export function ExpandableCaption({ text, href, as: Heading = "p" }: {
       "whitespace-pre-wrap break-words text-sm font-medium leading-relaxed [overflow-wrap:anywhere]",
       !expanded && "line-clamp-2",
     )}>
-      {href ? <a href={href} target="_blank" rel="noopener noreferrer" className="hover:text-primary">{text}</a> : text}
+      {href ? <a href={href} target="_blank" rel="noopener noreferrer" className="underline-offset-4 hover:underline">{text}</a> : text}
     </Heading>
     {(overflowing || expanded) && <button type="button" aria-expanded={expanded} aria-controls={id}
       aria-label={`${expanded ? "ย่อคำบรรยาย" : "ดูคำบรรยายเต็ม"}: ${text.slice(0, 50)}`}
       onClick={() => setExpanded(value => !value)}
-      className="mt-1 inline-flex min-h-11 items-center rounded px-1 text-xs font-medium text-primary underline-offset-4 hover:underline">
+      className="mt-1 inline-flex min-h-11 items-center rounded px-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
       {expanded ? "ย่อคำบรรยาย" : "ดูคำบรรยายเต็ม"}
     </button>}
   </div>;

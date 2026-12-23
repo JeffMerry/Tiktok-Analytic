@@ -63,7 +63,7 @@ export default function AnalyticsPage() {
           <div className="flex items-center justify-between w-full">
             <div>
               <h1 className="page-title">
-                วิเคราะห์ช่วงเวลาโพสต์
+                Analytics
               </h1>
               <p className="text-xs text-muted-foreground">
                 ดูว่าวันและเวลาโพสต์ใดได้ผลตอบรับดีจากคลิปที่ผ่านมา

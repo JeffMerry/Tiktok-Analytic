@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { TriangleAlert } from "lucide-react";
 import { API_BASE_URL } from "@/lib/config";
 import { PlatformIcon } from "@/components/platform-icon";
 import { PLATFORM_COLORS, PLATFORM_LABELS } from "@/lib/platforms";
@@ -71,21 +72,24 @@ export function CollectionStatus() {
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [running]);
 
-  if (failed && !collection) return <p className="text-xs leading-5 text-muted-foreground">อ่านสถานะการเก็บข้อมูลไม่สำเร็จ ตรวจว่า backend ทำงานอยู่</p>;
-  if (!collection) return <p className="text-xs text-muted-foreground">กำลังอ่านสถานะการเก็บข้อมูล…</p>;
+  if (failed && !collection) return <p title="อ่านสถานะการเก็บข้อมูลไม่สำเร็จ" className="text-xs leading-5 text-muted-foreground">
+    <span className="rail:sr-only">อ่านสถานะการเก็บข้อมูลไม่สำเร็จ ตรวจว่า backend ทำงานอยู่</span>
+    <TriangleAlert size={18} aria-hidden="true" className="mx-auto hidden text-warning rail:block" />
+  </p>;
+  if (!collection) return <p className="text-xs text-muted-foreground rail:sr-only">กำลังอ่านสถานะการเก็บข้อมูล…</p>;
 
   const accounts = collection.accounts;
   const latest = accounts.map(account => account.last_success_at).filter((value): value is string => !!value).sort().at(-1);
   const fresh = accounts.filter(account => account.last_success_at && now.getTime() - Date.parse(account.last_success_at) < FRESH_HOURS * 3600_000).length;
-  return <section aria-label="การเก็บข้อมูล" className="space-y-3">
-    <div>
+  return <section aria-label="การเก็บข้อมูล" className="space-y-3 rail:space-y-0">
+    <div className="rail:sr-only">
       <p className="text-xs text-muted-foreground">{running ? "ผึ้งกำลังออกเก็บข้อมูล" : "เก็บข้อมูลล่าสุด"}</p>
       {!running && <p className="text-sm font-semibold text-foreground">{latest ? when(latest, now) : "ยังไม่เคยเก็บ"}</p>}
     </div>
-    <div className="flex items-center gap-3">
-      <ul aria-label="แต่ละแพลตฟอร์ม" className="flex -space-x-0.5">{accounts.map(account => <Cell key={`${account.platform}/${account.handle}`} account={account} now={now} />)}</ul>
-      <p className="text-xs leading-4 text-muted-foreground">{fresh === accounts.length ? `ครบ ${accounts.length} แพลตฟอร์ม` : `ได้ ${fresh} จาก ${accounts.length}`}</p>
+    <div className="flex items-center gap-3 rail:justify-center">
+      <ul aria-label="แต่ละแพลตฟอร์ม" className="flex -space-x-0.5 rail:flex-col rail:space-x-0">{accounts.map(account => <Cell key={`${account.platform}/${account.handle}`} account={account} now={now} />)}</ul>
+      <p className="text-xs leading-4 text-muted-foreground rail:sr-only">{fresh === accounts.length ? `ครบ ${accounts.length} แพลตฟอร์ม` : `ได้ ${fresh} จาก ${accounts.length}`}</p>
     </div>
-    {collection.nextRunAt && <p className="text-xs text-muted-foreground">รอบถัดไป <span className="text-foreground">{when(collection.nextRunAt, now)}</span></p>}
+    {collection.nextRunAt && <p className="text-xs text-muted-foreground rail:sr-only">รอบถัดไป <span className="text-foreground">{when(collection.nextRunAt, now)}</span></p>}
   </section>;
 }

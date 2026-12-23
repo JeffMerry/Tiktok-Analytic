@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ArrowUpRight, BadgeCheck, ChevronDown, TriangleAlert } from "lucide-react";
+import { ArrowUpRight, BadgeCheck, TriangleAlert } from "lucide-react";
 import { ExpandableCaption } from "@/components/expandable-caption";
+import { PlatformFilter } from "@/components/platform-filter";
 import { ChartTooltipCard, PlatformIcon, PlatformLegend } from "@/components/platform-icon";
 import { PlatformsGrowthChart, PostCover } from "@/components/platforms-growth-chart";
 import { type Metric, formatCompactMetric, formatMetric, metricRatio, metricSign, percentMetric, safeChartNumber } from "@/lib/metrics";
@@ -39,56 +40,6 @@ function PlatformName({ platform }: { platform: string }) {
     <PlatformIcon platform={platform} size={14} />
     {PLATFORM_LABELS[platform] ?? platform}
   </span>;
-}
-
-/** A compact button that opens a checklist of platforms. At least one stays ticked. */
-function PlatformFilter({ available, selected, onChange }: { available: string[]; selected: string[]; onChange: (next: string[]) => void }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
-    // On the document, so Escape still closes after a disabled control has dropped focus.
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setOpen(false); trigger.current?.focus(); } };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", escape);
-    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
-  }, [open]);
-  const all = selected.length === available.length;
-  const label = all ? "ทุกแพลตฟอร์ม" : selected.length === 1 ? PLATFORM_LABELS[selected[0]] ?? selected[0] : `${selected.length} แพลตฟอร์ม`;
-  const toggle = (platform: string) => {
-    const next = selected.includes(platform) ? selected.filter(item => item !== platform) : [...selected, platform];
-    if (next.length) onChange(available.filter(item => next.includes(item)));
-  };
-  return <div ref={root} className="relative">
-    <button ref={trigger} type="button" aria-haspopup="true" aria-expanded={open} aria-controls="platform-options" onClick={() => setOpen(value => !value)}
-      className="inline-flex min-h-11 max-w-full items-center gap-2.5 rounded-full border border-border bg-card px-4 text-left text-sm font-semibold hover:border-input">
-      <span aria-hidden="true" className="flex items-center gap-1">
-        {selected.map(platform => <PlatformIcon key={platform} platform={platform} size={14} />)}
-      </span>
-      <span className="min-w-0 break-words"><span className="sr-only">แพลตฟอร์ม: </span>{label}</span>
-      <ChevronDown size={16} aria-hidden="true" className={`text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} />
-    </button>
-    {open && <div id="platform-options" role="group" aria-label="เลือกแพลตฟอร์ม"
-      className="absolute left-0 z-30 mt-2 w-60 rounded-2xl border border-border bg-popover p-2 shadow-xl shadow-black/30">
-      {available.map(platform => {
-        const on = selected.includes(platform);
-        return <label key={platform} className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 text-sm hover:bg-secondary ${on ? "text-foreground" : "text-muted-foreground"}`}>
-          <input type="checkbox" checked={on} disabled={on && selected.length === 1} onChange={() => toggle(platform)}
-            className="h-4 w-4 accent-[var(--honey)] disabled:opacity-60" />
-          <PlatformIcon platform={platform} size={16} />
-          <span className="font-medium">{PLATFORM_LABELS[platform] ?? platform}</span>
-        </label>;
-      })}
-      <div className="mt-1 border-t border-border pt-1">
-        <button type="button" disabled={all} onClick={() => onChange(available)}
-          className="flex min-h-11 w-full items-center rounded-xl px-3 text-sm text-primary hover:bg-secondary disabled:text-muted-foreground disabled:hover:bg-transparent">
-          เลือกทั้งหมด
-        </button>
-      </div>
-    </div>}
-  </div>;
 }
 
 /** Who the numbers belong to. One account gets a full profile line; several get a card each, which narrows the page to it. */
@@ -405,7 +356,7 @@ export function PlatformsOverview({ overview, initialPlatforms, youtubeVideosHre
     <div className="space-y-8">
     <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
       <div className="min-w-0 flex-1"><ProfileStrip accounts={accounts} onFocus={platform => choose([platform])} /></div>
-      <div className="shrink-0"><PlatformFilter available={available} selected={selected} onChange={choose} /></div>
+      <div className="shrink-0"><PlatformFilter rightFrom="lg" available={available} selected={selected} onChange={choose} /></div>
     </div>
       <Summary days={overview.days} views={viewsGained} viewsChange={change("views")} viewsPartial={partialViews.length > 0}
         followers={followersGained} previousFollowers={previousFollowersGained}

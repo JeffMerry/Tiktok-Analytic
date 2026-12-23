@@ -42,7 +42,7 @@ export async function YouTubeDataDashboard({ handle, page }: { handle: string; p
     <Sidebar />
     <div className="flex min-w-0 flex-1 flex-col">
       <Topbar rightContent={<DashboardPlatformSwitch selected="youtube" />}>
-        <h1 className="page-title">ภาพรวมช่อง YouTube</h1>
+        <h1 className="page-title">YouTube Overview</h1>
       </Topbar>
       <main id="main-content" tabIndex={-1} className="flex-1 space-y-6 px-4 py-7 pb-24 sm:px-6 lg:px-10">
         <section className="rounded-2xl border border-border bg-card">

@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* rail: applies while the desktop sidebar is collapsed to icons (lib/sidebar.ts). */
+@custom-variant rail (html[data-sidebar="collapsed"] &);
 @theme inline {
   --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, ui-monospace, monospace;
@@ -31,6 +33,7 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-honey: var(--honey);
+  --color-heat-1: var(--heat-1);
   --color-positive: var(--chart-2);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
@@ -59,13 +62,15 @@
  --accent: #25324E; --accent-foreground: #A6B8FF;
  --destructive: #F4A0B7; --border: #344357; --input: #465970; --ring: #A6B8FF;
  --success: #83D6B4; --warning: #F2A65A; /* amber, kept apart from --honey (selection and brand) */
- /* BeeNoi's own colour: only the logo, the active menu marker and the collection cells use it. */
+ /* BeeNoi's own colour: the logo, the collection cells, and the marker of whatever is selected (menu, tabs, calendar day). */
  --honey: #F7CD72;
  --chart-1: #A6B8FF; --chart-2: #79D0C3; --chart-3: #E79BB8; --chart-4: #C0ADF0; --chart-5: #7893D8;
  /* Platform identity in charts, in this order (stacks follow it). Checked with the dataviz validator on --card:
     lightness band, chroma, contrast and normal-vision pass; worst colour-blind pair (Facebook/Instagram) is 7.3,
     so every chart also names platforms with a logo legend. */
  --platform-tiktok: #00A8A0; --platform-youtube: #E8524F; --platform-instagram: #C058D0; --platform-facebook: #4A86F0;
+ /* Calendar heatmap, low to high: one hue, checked with the dataviz validator (ordinal) on --card. */
+ --heat-1: #465A96; --heat-2: #6680C2; --heat-3: #8FA6E8; --heat-4: #C9D5FF;
  --radius: .65rem;
  --sidebar: #1B2532; --sidebar-foreground: #E9EEF5; --sidebar-primary: #A6B8FF; --sidebar-primary-foreground: #FFFFFF;
  --sidebar-accent: #25324E; --sidebar-accent-foreground: #A6B8FF; --sidebar-border: #344357; --sidebar-ring: #A6B8FF;
@@ -86,9 +91,14 @@
 .page-title { font-size: 1.375rem; font-weight: 700; line-height: 1.4; letter-spacing: -.02em; text-wrap: balance; }
 html { scroll-padding-block: 1rem 6rem; }
 @media (min-width: 640px) { .page-title { font-size: 1.5rem; } }
-.calendar-control { display: inline-flex; min-height: 44px; min-width: 44px; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; transition: background-color 150ms; }
-.calendar-control:hover { background: var(--secondary); }
-.calendar-day { display: flex; min-height: 100px; flex-direction: column; padding: 12px; box-shadow: inset -1px -1px var(--border); }
+.calendar-control { display: inline-flex; min-height: 44px; min-width: 44px; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 12px; font-size: 14px; color: var(--muted-foreground); transition: background-color 150ms, color 150ms; }
+.calendar-control:hover { background: var(--muted); color: var(--foreground); }
+/* A choice between views, marked like the active menu item: a dark surface with a honey bar. State comes from aria-pressed. */
+.honey-tab { position: relative; min-height: 44px; border-radius: 9999px; padding: 0 16px; font-size: 14px; font-weight: 500; color: var(--muted-foreground); transition: background-color 150ms, color 150ms; }
+.honey-tab:hover { color: var(--foreground); }
+.honey-tab[aria-pressed="true"] { background: var(--muted); color: var(--foreground); }
+.honey-tab[aria-pressed="true"]::after { content: ""; position: absolute; bottom: 4px; left: 50%; width: 20px; height: 3px; border-radius: 9999px; background: var(--honey); transform: translateX(-50%); }
+.calendar-day { display: flex; min-height: 100px; flex-direction: column; padding: 10px 8px; box-shadow: inset -1px -1px var(--border); }
 .skip-link { position: fixed; top: 8px; left: 8px; z-index: 100; transform: translateY(-150%); border-radius: 8px; background: var(--foreground); color: var(--background); padding: 12px 16px; }
 .skip-link:focus { transform: translateY(0); }
 @media (max-width: 639px) {

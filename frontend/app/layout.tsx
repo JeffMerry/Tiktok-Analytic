@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
+import { SIDEBAR_SCRIPT } from "@/lib/sidebar-key";
 import "./globals.css";
 
 const bodyFont = localFont({
@@ -29,10 +30,12 @@ export default function RootLayout({
   return (
     <html
       lang="th"
+      suppressHydrationWarning
       className={`${bodyFont.variable} ${displayFont.variable} h-full antialiased`}
     >
       <head>
         <meta name="referrer" content="no-referrer" />
+        <script dangerouslySetInnerHTML={{ __html: SIDEBAR_SCRIPT }} />
       </head>
       <body className="min-h-full flex flex-col bg-background text-foreground">
         <a href="#main-content" className="skip-link">ข้ามไปยังเนื้อหา</a>
