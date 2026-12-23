@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowUpRight, ChevronLeft, ChevronRight, Clapperboard, Flame, Heart, MessageCircle, Share2 } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Flame, Heart, MessageCircle, Share2 } from "lucide-react";
+import { Cover } from "@/components/cover";
 import { ExpandableCaption } from "@/components/expandable-caption";
 import { LoadError } from "@/components/load-error";
 import { PlatformFilter } from "@/components/platform-filter";
@@ -25,17 +26,6 @@ const name = (platform: string) => PLATFORM_LABELS[platform] ?? platform;
 const shortMonth = (year: number, month: number) => new Date(year, month - 1, 1).toLocaleDateString("th-TH", { month: "short" });
 const isHit = (clip: CalendarClip) => clip.posts.some(post => (post.typical_ratio ?? 0) >= HIT);
 const views = (clip: CalendarClip) => sumKnown(clip.posts.map(post => post.views));
-
-/** Tries each cover link in turn, since a platform's own links expire. */
-function Cover({ sources, className }: { sources: string[]; className: string }) {
-  const [index, setIndex] = useState(0);
-  return <span className={`flex shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted text-muted-foreground ${className}`}>
-    {sources[index]
-      /* eslint-disable-next-line @next/next/no-img-element */
-      ? <img key={sources[index]} src={sources[index]} alt="" width={72} height={96} referrerPolicy="no-referrer" loading="lazy" onError={() => setIndex(value => value + 1)} className="h-full w-full object-cover" />
-      : <Clapperboard size={16} aria-hidden="true" />}
-  </span>;
-}
 
 function PostRow({ post, showHandle }: { post: CalendarPost; showHandle: boolean }) {
   const label = `${name(post.platform)}${showHandle ? ` @${post.handle}` : ""}`;
