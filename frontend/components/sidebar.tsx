@@ -23,7 +23,7 @@ export function Sidebar({ youtubeVideosHref, youtubeHomeHref }: { youtubeVideosH
       <div className="sticky top-0 flex h-svh flex-col px-4 pb-8">
         {/* The brand block is as tall as the page header beside it, and shares its bottom rule, so the two read as one band. */}
         <Link href={home} className="-mx-4 mb-6 flex h-[92px] shrink-0 items-center gap-2.5 border-b border-border px-5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" aria-label="BeeNoi หน้าภาพรวม">
-          <Image src="/beenoi-mark.png" alt="" width={48} height={48} priority className="h-12 w-12 shrink-0" />
+          <Image src="/beenoi-bee.png" alt="" width={48} height={48} priority className="h-12 w-12 shrink-0" />
           <span className="font-display text-xl font-bold tracking-tight">BeeNoi</span>
         </Link>
         <nav aria-label="เมนูหลัก" className="space-y-1">
