@@ -36,10 +36,10 @@ export function readSyncConfig(env: NodeJS.ProcessEnv = process.env): SyncConfig
     };
 }
 
-// TikTok allows letters, digits, _ and .; YouTube handles may also contain -.
+// TikTok allows letters, digits, _ and .; YouTube handles may also contain - and letters of any script, such as Thai.
 const HANDLE_PATTERNS: Record<string, RegExp> = {
     tiktok: /^[a-z0-9_.]{1,100}$/,
-    youtube: /^[a-z0-9_.-]{3,100}$/,
+    youtube: /^[\p{L}\p{M}\p{N}_.-]{3,100}$/u,
     instagram: /^[a-z0-9_.]{1,30}$/,
     facebook: /^[a-z0-9.]{1,100}$/,
 };
@@ -48,7 +48,7 @@ const HANDLE_PATTERNS: Record<string, RegExp> = {
 export function normalizeHandle(value: unknown, platform = 'tiktok'): string {
     const pattern = HANDLE_PATTERNS[platform];
     if (typeof value !== 'string' || !pattern) throw new Error('Invalid handle');
-    const handle = value.trim().replace(/^@/, '').toLowerCase();
+    const handle = value.normalize('NFC').trim().replace(/^@/, '').toLowerCase();
     if (!pattern.test(handle)) throw new Error('Invalid handle');
     return handle;
 }

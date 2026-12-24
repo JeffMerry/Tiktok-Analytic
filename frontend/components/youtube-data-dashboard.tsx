@@ -17,8 +17,8 @@ type Page = { data: Post[]; pagination: { page: number; totalPages: number } };
 
 /** The handle in the address, or YOUTUBE_HANDLE for older links that name none. Server-only. */
 export function youtubeHandle(asked: string | undefined, env: NodeJS.ProcessEnv = process.env): string | null {
-  const handle = (asked ?? env.YOUTUBE_HANDLE)?.trim().replace(/^@/, "").toLowerCase();
-  return handle && /^[a-z0-9_.-]{3,100}$/.test(handle) ? handle : null;
+  const handle = (asked ?? env.YOUTUBE_HANDLE)?.normalize("NFC").trim().replace(/^@/, "").toLowerCase();
+  return handle && /^[\p{L}\p{M}\p{N}_.-]{3,100}$/u.test(handle) ? handle : null;
 }
 
 async function read<T>(path: string): Promise<T> {

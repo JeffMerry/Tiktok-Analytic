@@ -6,6 +6,7 @@ import express from 'express';
 import type { Server } from 'node:http';
 import { createSocialRouter } from '../src/routes/social';
 import { assignAccount } from '../src/services/creators';
+import { normalizeHandle } from '../src/services/syncConfig';
 import { createDatabase } from './helpers/legacyFixture';
 
 const NOW = new Date('2026-12-22T05:00:00Z');
@@ -88,4 +89,11 @@ test('the migration gives the accounts already tracked to the first channel only
         assert.deepEqual((await pg.query(`SELECT a.handle, c.name FROM social.accounts a LEFT JOIN social.creators c ON c.id = a.creator_id ORDER BY a.id`)).rows.map(row => Object.values(row as object)),
             [['jjayallday', 'เจออเดย์'], ['jjayallday', 'เจออเดย์'], ['jjay_allday', 'เจออเดย์'], ['61556256427964', 'เจออเดย์'], ['other', null]]);
     } finally { await pg.close(); }
+});
+
+test('YouTube handles may be Thai; the other platforms keep their own rules', () => {
+    assert.equal(normalizeHandle('@ปะป๊าออเดย์', 'youtube'), 'ปะป๊าออเดย์');
+    assert.equal(normalizeHandle('papa.allday', 'instagram'), 'papa.allday');
+    for (const platform of ['tiktok', 'instagram', 'facebook']) assert.throws(() => normalizeHandle('ปะป๊าออเดย์', platform));
+    for (const bad of ['ปะ ป๊า', 'ปะป๊า/x', 'ปะป๊า?x', 'ab']) assert.throws(() => normalizeHandle(bad, 'youtube'), bad);
 });
