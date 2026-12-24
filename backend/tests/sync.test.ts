@@ -240,5 +240,5 @@ test('scheduler modes disable duplicate scheduling and internal jobs use Thai wa
 
 test('startup refuses a database without the sync migration', async () => {
     await assert.rejects(checkSyncSchema((async () => ({ rows: [{ runs: null, state: null }] })) as Parameters<typeof checkSyncSchema>[0]), /Sync schema missing/);
-    await checkSyncSchema((async () => ({ rows: [{ runs: 'social.sync_runs', state: 'social.sync_state', rates: 'api_rate_limits' }] })) as Parameters<typeof checkSyncSchema>[0]);
+    await checkSyncSchema((async () => ({ rows: [{ runs: 'social.sync_runs', state: 'social.sync_state', rates: 'api_rate_limits', creators: 'social.creators' }] })) as Parameters<typeof checkSyncSchema>[0]);
 });

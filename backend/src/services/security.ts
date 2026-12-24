@@ -27,7 +27,7 @@ export function readSecurityConfig(env: NodeJS.ProcessEnv = process.env): Securi
     return {
         syncToken: env.SYNC_API_TOKEN || '', cronToken: env.CRON_API_TOKEN || '', allowedOrigins,
         trustProxyHops: integer('TRUST_PROXY_HOPS', 0, 2),
-        syncLimit: integer('SYNC_RATE_LIMIT_PER_HOUR', 6, 60),
+        syncLimit: integer('SYNC_RATE_LIMIT_PER_HOUR', 16, 60),
         backfillLimit: integer('BACKFILL_RATE_LIMIT_PER_HOUR', 2, 20),
         cronLimit: integer('CRON_RATE_LIMIT_PER_HOUR', 4, 24),
     };

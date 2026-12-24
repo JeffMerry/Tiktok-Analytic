@@ -8,6 +8,7 @@
     "migrate": "tsx src/migrationRunner.ts",
     "import:tiktok-legacy": "tsx src/importLegacyTikTok.ts",
     "import:apify": "tsx src/importApifyBackfill.ts",
+    "account:assign": "tsx src/assignAccount.ts",
     "inspect": "tsx src/inspect.ts",
     "check:sync-schema": "tsx src/checkSyncSchema.ts",
     "check:production": "tsx src/productionPreflight.ts",

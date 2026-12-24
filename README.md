@@ -43,7 +43,16 @@
    - `GET /api/social/:platform/:handle` สรุปบัญชีและประวัติรายวัน
    - `GET /api/social/:platform/:handle/posts?page=&sortBy=published_at|views|likes|comments&order=` รายการคลิปพร้อมสถิติล่าสุด
    - `POST /api/track/:platform/:handle` (ต้องใช้ `SYNC_API_TOKEN`) สั่งอัปเดตทันที และ `GET /api/sync/:platform/:handle` ดูสถานะ
-3. `frontend/components/youtube-data-dashboard.tsx` อ่าน API นี้ แท็บ YouTube แสดงเมื่อตั้ง `YOUTUBE_HANDLE` (เช่น `jjayallday`) ใน frontend
+3. `frontend/components/youtube-data-dashboard.tsx` อ่าน API นี้ เปิดจากลิงก์ "รายการวิดีโอ" ในภาพรวม (`/?platform=youtube&handle=...`) ส่วน `YOUTUBE_HANDLE` ใช้กับลิงก์เก่าที่ไม่ระบุ handle เท่านั้น
+
+**หลายช่อง (creators)**
+1. `social.creators` คือช่องหนึ่งช่องที่มีบัญชีในแต่ละแพลตฟอร์ม และ `social.accounts.creator_id` บอกว่าบัญชีเป็นของช่องใด
+2. รายงานทุกหน้ารับ `?creator=<slug>` ถ้าไม่ระบุหรือไม่พบ จะใช้ช่องแรก `GET /api/social/creators` ให้รายชื่อช่อง หน้าเว็บจำช่องที่เลือกใน cookie `beenoi-channel` และซ่อนตัวสลับเมื่อมีช่องเดียว
+3. เพิ่มช่องใหม่ (ทำทีละบัญชี):
+   - เริ่มเก็บข้อมูลด้วย `POST /api/track/:platform/:handle` หรือ `npm run import:apify` บัญชีใหม่ยังไม่มีช่อง จึงยังไม่แสดงบนเว็บ แต่จะถูก sync ทุกวัน
+   - ตรวจชื่อและตัวเลขที่ `GET /api/social/:platform/:handle`
+   - ให้ขึ้นเว็บด้วย `npm run account:assign -- <slug> <platform> <handle> "<ชื่อช่อง>"` (ใส่ชื่อเฉพาะตอนสร้างช่อง)
+4. ต้องรัน `npm run migrate` ก่อน deploy backend รุ่นนี้ ไม่เช่นนั้น backend จะไม่เริ่มทำงาน
 
 **Instagram และ Facebook**
 1. `collectors/instagram.ts` และ `collectors/facebook.ts` ดึงข้อมูลสาธารณะผ่าน actor ของ Apify (`collectors/apify.ts`) ไม่ใช้ token ของบัญชี IG หรือ Facebook

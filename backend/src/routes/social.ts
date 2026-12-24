@@ -7,6 +7,7 @@ import { PLATFORMS, type Platform } from '../services/syncTypes';
 import { clipCovers, describeClip, groupClips, platformViews, postLink, TYPICAL_DAYS, type CalendarPost } from '../services/calendarModel';
 import { type Curve, progress, RECENT_DAYS, REFERENCE_DAYS, REFERENCE_MIN } from '../services/earlyModel';
 import { buildInsights, INSIGHT_DAYS, NEIGHBOUR_DAYS, rateClips, SETTLED_DAYS, spread, totalViews } from '../services/insightsModel';
+import { chosenCreator, listCreators } from '../services/creators';
 import { dailyGains, type Reading } from '../services/dailyModel';
 import { buildLibrary, describeFound, LIBRARY_SORTS, searchKey, searchLibrary, type LibraryClip, type LibrarySort } from '../services/libraryModel';
 
@@ -127,11 +128,17 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
         LEFT JOIN LATERAL (SELECT views FROM social.post_snapshots WHERE post_id = p.id ORDER BY date DESC LIMIT 1) latest ON true
         WHERE g.gained > 0 ORDER BY g.gained DESC, p.id DESC LIMIT ${TOP_POSTS}`, [accountId, since, start, end]).then(result => result.rows);
 
+    /** The channels to choose from. Reports take ?creator=<slug>; without it, or with an unknown one, they cover the first. */
+    router.get('/creators', async (_req, res) => {
+        try { res.json({ status: 'Success', data: (await listCreators(query)).map(({ slug, name, avatar_url }) => ({ slug, name, avatar_url })) }); }
+        catch { failed(res); }
+    });
+
     /**
-     * When each active account was last collected, for the sidebar. A run counts as running only while it is under two
+     * When each active account of the chosen creator was last collected, for the sidebar. A run counts as running only while it is under two
      * hours old, so a crashed run does not look busy forever. `nextRunAt` is set only for a plain daily schedule ("M H * * *").
      */
-    router.get('/collection', async (_req, res) => {
+    router.get('/collection', async (req, res) => {
         res.setHeader('Cache-Control', 'no-store');
         try {
             const rows = await query<{ platform: Platform; handle: string; last_success_at: Date | null; latest_status: string | null; running: boolean }>(`
@@ -141,7 +148,8 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
                     COALESCE(latest.status = 'running' AND latest.started_at > $2::timestamptz - interval '2 hours', false) AS running
                 FROM social.accounts a
                 LEFT JOIN LATERAL (SELECT status, started_at FROM social.sync_runs WHERE account_id = a.id ORDER BY started_at DESC LIMIT 1) latest ON true
-                WHERE a.is_active ORDER BY array_position($1::text[], a.platform), a.handle`, [PLATFORMS, now()]);
+                WHERE a.is_active AND a.creator_id IS NOT DISTINCT FROM $3::bigint ORDER BY array_position($1::text[], a.platform), a.handle`,
+                [PLATFORMS, now(), await chosenCreator(query, req.query.creator)]);
             res.json({ status: 'Success', data: { accounts: rows.rows, nextRunAt: nextDailyRun(now()) } });
         } catch (error) {
             console.error('Collection status failed:', error);
@@ -150,7 +158,7 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
     });
 
     /**
-     * Every active account side by side for the last `days` Bangkok dates (7, 30 or 90): its follower history,
+     * Every active account of the chosen creator side by side for the last `days` Bangkok dates (7, 30 or 90): its follower history,
      * the change from the day before the window, and the posts published inside the window with their latest counters.
      * A platform with a retention limit only reports what it may keep; `windowStart` says where its data begins.
      */
@@ -174,7 +182,8 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
         try {
             const accounts = await query<{ id: number; platform: Platform }>(`SELECT id, platform, handle, display_name,
                     COALESCE(stored_avatar_url, avatar_url) AS avatar_url, is_verified
-                FROM social.accounts WHERE is_active ORDER BY array_position($1::text[], platform), handle`, [PLATFORMS]);
+                FROM social.accounts WHERE is_active AND creator_id IS NOT DISTINCT FROM $2::bigint
+                ORDER BY array_position($1::text[], platform), handle`, [PLATFORMS, await chosenCreator(query, req.query.creator)]);
             const data = [];
             for (const account of accounts.rows) {
                 const retention = RETENTION_DAYS[account.platform];
@@ -239,19 +248,19 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
 
     /** Rows a platform's terms still allow to be shown; %s is the column that dates the row and $1 is now. */
     const kept = `(social.retention_days(a.platform) IS NULL OR %s > $1::timestamptz - make_interval(days => social.retention_days(a.platform)))`;
-    /** Every active account's posts between two Bangkok dates (inclusive) with their latest counters. */
-    const postsBetween = (from: string, to: string) => query<CalendarPost>(`SELECT a.id AS account_id, a.platform, a.handle, p.platform_post_id AS post_id, p.format, p.caption, p.url,
+    /** The posts of one creator's active accounts between two Bangkok dates (inclusive) with their latest counters. */
+    const postsBetween = (creator: string | null, from: string, to: string) => query<CalendarPost>(`SELECT a.id AS account_id, a.platform, a.handle, p.platform_post_id AS post_id, p.format, p.caption, p.url,
             COALESCE(p.stored_cover_url, p.thumbnail_url) AS cover_url, p.stored_cover_url IS NOT NULL AS cover_stored,
             p.duration_sec, p.published_at, s.views, s.likes, s.comments, s.shares, s.saves, s.fetched_at AS measured_at,
             ${postRate('s', "(a.platform = ANY($4::text[]))")} AS engagement_rate
         FROM social.accounts a JOIN social.posts p ON p.account_id = a.id
         LEFT JOIN LATERAL (SELECT * FROM social.post_snapshots ps WHERE ps.post_id = p.id AND ${kept.replace('%s', 'ps.fetched_at')}
             ORDER BY ps.date DESC LIMIT 1) s ON true
-        WHERE a.is_active AND ${kept.replace('%s', 'p.last_seen_at')}
+        WHERE a.is_active AND a.creator_id IS NOT DISTINCT FROM $5::bigint AND ${kept.replace('%s', 'p.last_seen_at')}
             AND p.published_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Bangkok')
             AND p.published_at < (($3::date + 1)::timestamp AT TIME ZONE 'Asia/Bangkok')
         ORDER BY p.published_at, p.id`,
-        [now(), from, to, PLATFORMS.filter(platform => COUNTS_SHARES[platform])]);
+        [now(), from, to, PLATFORMS.filter(platform => COUNTS_SHARES[platform]), creator]);
 
     /**
      * The publishing calendar: every clip of a Bangkok month with its post on each platform, the dates of the month before
@@ -270,21 +279,23 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
         const typicalFrom = shiftDate(`${prefix}-01`, -(TYPICAL_DAYS + 1)), start = typicalFrom < `${year}-01-01` ? typicalFrom : `${year}-01-01`;
         const lastDay = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
         try {
+            const creator = await chosenCreator(query, req.query.creator);
             const accounts = await query(`SELECT a.id, a.platform, a.handle,
                     (SELECT min((p.published_at AT TIME ZONE 'Asia/Bangkok')::date)::text FROM social.posts p
                         WHERE p.account_id = a.id AND ${kept.replace('%s', 'p.last_seen_at')}) AS first_post_date
-                FROM social.accounts a WHERE a.is_active ORDER BY array_position($2::text[], a.platform), a.handle`, [now(), PLATFORMS]);
+                FROM social.accounts a WHERE a.is_active AND a.creator_id IS NOT DISTINCT FROM $3::bigint
+                ORDER BY array_position($2::text[], a.platform), a.handle`, [now(), PLATFORMS, creator]);
             // One day either side of the year, so a clip cross-posted around New Year is still matched and dated correctly.
-            const posts = await postsBetween(shiftDate(start, -1), `${year + 1}-01-01`);
+            const posts = await postsBetween(creator, shiftDate(start, -1), `${year + 1}-01-01`);
             const clips = groupClips(posts.rows).map(group => ({ date: reportingDate(group[0].published_at), group }));
             const during = (period: string) => clips.filter(clip => clip.date.startsWith(period));
             // Net followers of a day need a snapshot on it and on the day before; other days are left out, not guessed.
             const followers = await query(`SELECT a.platform, s.account_id, s.date::text AS date, (s.followers - before.followers)::text AS change
                 FROM social.account_snapshots s JOIN social.accounts a ON a.id = s.account_id
                 JOIN social.account_snapshots before ON before.account_id = s.account_id AND before.date = s.date - 1
-                WHERE a.is_active AND s.date BETWEEN $2::date AND $3::date AND s.followers IS NOT NULL AND before.followers IS NOT NULL
+                WHERE a.is_active AND a.creator_id IS NOT DISTINCT FROM $4::bigint AND s.date BETWEEN $2::date AND $3::date AND s.followers IS NOT NULL AND before.followers IS NOT NULL
                     AND ${kept.replace('%s', 'before.fetched_at')}
-                ORDER BY s.date, a.id`, [now(), `${prefix}-01`, lastDay]);
+                ORDER BY s.date, a.id`, [now(), `${prefix}-01`, lastDay, creator]);
             res.json({ status: 'Success', data: {
                 year, month, today, accounts: accounts.rows,
                 clips: during(prefix).map(clip => describeClip(clip.group, PLATFORMS, posts.rows)),
@@ -311,19 +322,23 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
         return asked.every(platform => PLATFORMS.includes(platform as Platform)) ? PLATFORMS.filter(platform => asked.includes(platform)) : null;
     };
 
-    let library: { at: number; loaded: Promise<{ available: Platform[]; clips: LibraryClip[] }> } | null = null;
-    const loadLibrary = () => {
-        const at = now().getTime();
+    const activePlatforms = (creator: string | null) => query<{ platform: Platform }>(
+        'SELECT DISTINCT platform FROM social.accounts WHERE is_active AND creator_id IS NOT DISTINCT FROM $1::bigint', [creator]);
+
+    const libraries = new Map<string | null, { at: number; loaded: Promise<{ available: Platform[]; clips: LibraryClip[] }> }>();
+    const loadLibrary = (creator: string | null) => {
+        const at = now().getTime(), library = libraries.get(creator);
         if (library && at - library.at < LIBRARY_TTL) return library.loaded;
         const today = reportingDate(now());
         const loaded = Promise.all([
-            query<{ platform: Platform }>('SELECT DISTINCT platform FROM social.accounts WHERE is_active'), postsBetween('2000-01-01', today),
+            activePlatforms(creator), postsBetween(creator, '2000-01-01', today),
         ]).then(([accounts, posts]) => ({
             available: PLATFORMS.filter(platform => accounts.rows.some(row => row.platform === platform)),
             clips: buildLibrary(posts.rows, Date.parse(`${shiftDate(today, 1 - SETTLED_DAYS)}T00:00:00+07:00`) - 1),
         }));
-        const loading = library = { at, loaded };
-        loaded.catch(() => { if (library === loading) library = null; });
+        const loading = { at, loaded };
+        libraries.set(creator, loading);
+        loaded.catch(() => { if (libraries.get(creator) === loading) libraries.delete(creator); });
         return loaded;
     };
 
@@ -342,7 +357,7 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
             return;
         }
         try {
-            const { available, clips } = await loadLibrary();
+            const { available, clips } = await loadLibrary(await chosenCreator(query, req.query.creator));
             const found = searchLibrary(clips, {
                 platforms, sort, words: searchKey(search).split(/\s+/).filter(Boolean),
                 from: from ? Date.parse(`${from}T00:00:00+07:00`) : -Infinity, before: to ? Date.parse(`${shiftDate(to, 1)}T00:00:00+07:00`) : Infinity,
@@ -362,8 +377,12 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
     /** One clip on every platform it is on, with its counters and the views it gained each day. The id names any of its posts: platform-postid. */
     router.get('/clips/:id', async (req, res) => {
         try {
-            const { clips } = await loadLibrary(), id = String(req.params.id);
-            const clip = clips.find(item => item.posts.some(post => `${post.platform}-${post.post_id}` === id));
+            const id = String(req.params.id);
+            // A link to a clip works whichever channel is chosen, so the clip itself says whose library to read.
+            const owner = (await query<{ creator_id: string | null }>(`SELECT a.creator_id::text AS creator_id FROM social.posts p JOIN social.accounts a ON a.id = p.account_id
+                WHERE a.is_active AND a.platform = split_part($1, '-', 1) AND p.platform_post_id = substr($1, strpos($1, '-') + 1)
+                ORDER BY a.creator_id NULLS LAST LIMIT 1`, [id])).rows[0];
+            const clip = owner && (await loadLibrary(owner.creator_id)).clips.find(item => item.posts.some(post => `${post.platform}-${post.post_id}` === id));
             if (!clip) { res.status(404).json({ status: 'Error', message: 'ไม่พบคลิปนี้' }); return; }
             const readings = await query<{ account_id: string; post_id: string; at: Date; views: number }>(`SELECT p.account_id, p.platform_post_id AS post_id, s.fetched_at AS at, s.views::float8 AS views
                 FROM unnest($2::text[], $3::text[]) AS wanted(account_id, post_id)
@@ -400,16 +419,17 @@ export function createSocialRouter(query: DatabaseQuery = (text, params) => db.q
         }
         const today = reportingDate(now()), to = shiftDate(today, -SETTLED_DAYS), from = shiftDate(to, -(INSIGHT_DAYS - 1));
         try {
+            const creator = await chosenCreator(query, req.query.creator);
             const [accounts, posts, snapshots] = await Promise.all([
-                query<{ platform: Platform }>('SELECT DISTINCT platform FROM social.accounts WHERE is_active'),
-                postsBetween(shiftDate(from, -NEIGHBOUR_DAYS), today),
+                activePlatforms(creator),
+                postsBetween(creator, shiftDate(from, -NEIGHBOUR_DAYS), today),
                 // Every daily reading of the clips recent enough to set the usual level at each age.
                 query<{ account_id: string; post_id: string; hours: number; views: number }>(`SELECT p.account_id, p.platform_post_id AS post_id,
                         (extract(epoch FROM s.fetched_at - p.published_at) / 3600)::float8 AS hours, s.views::float8 AS views
                     FROM social.accounts a JOIN social.posts p ON p.account_id = a.id JOIN social.post_snapshots s ON s.post_id = p.id
-                    WHERE a.is_active AND s.views IS NOT NULL AND s.fetched_at > p.published_at AND ${kept.replace('%s', 's.fetched_at')}
+                    WHERE a.is_active AND a.creator_id IS NOT DISTINCT FROM $3::bigint AND s.views IS NOT NULL AND s.fetched_at > p.published_at AND ${kept.replace('%s', 's.fetched_at')}
                         AND p.published_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Bangkok') AND p.published_at <= $1::timestamptz
-                    ORDER BY s.fetched_at`, [now(), shiftDate(today, -REFERENCE_DAYS)]),
+                    ORDER BY s.fetched_at`, [now(), shiftDate(today, -REFERENCE_DAYS), creator]),
             ]);
             const platforms = asked;
             const start = Date.parse(`${from}T00:00:00+07:00`), end = Date.parse(`${shiftDate(to, 1)}T00:00:00+07:00`) - 1;
