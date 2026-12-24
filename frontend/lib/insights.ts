@@ -1,4 +1,5 @@
 import { API_BASE_URL } from "@/lib/config";
+import { channelQuery } from "@/lib/channel";
 import type { Metric } from "@/lib/metrics";
 
 export type Dimension = "length" | "series" | "weekday" | "hour";
@@ -54,8 +55,8 @@ export interface InsightsData {
   spread: Spread;
 }
 
-export async function getInsights(platforms: string[] | null, signal: AbortSignal): Promise<InsightsData> {
-  const response = await fetch(`${API_BASE_URL}/social/insights${platforms ? `?platforms=${platforms.join(",")}` : ""}`, { signal });
+export async function getInsights(platforms: string[] | null, channel: string | null, signal: AbortSignal): Promise<InsightsData> {
+  const response = await fetch(`${API_BASE_URL}/social/insights${platforms ? `?platforms=${platforms.join(",")}` : ""}${channelQuery(channel, platforms ? "&" : "?")}`, { signal });
   if (!response.ok) throw new Error(`Insights API ${response.status}`);
   return (await response.json() as { data: InsightsData }).data;
 }

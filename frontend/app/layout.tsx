@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
+import { cookies } from "next/headers";
+import { ChannelProvider } from "@/components/channel-switch";
+import { CHANNEL_COOKIE, channelSlug, readChannels } from "@/lib/channel";
 import { SIDEBAR_SCRIPT } from "@/lib/sidebar-key";
 import "./globals.css";
 
@@ -18,15 +21,16 @@ const displayFont = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "BeeNoi — สถิติช่องเจออเดย์",
-  description: "รายงานผู้ติดตาม ผลตอบรับของคลิป และช่วงเวลาเผยแพร่ของช่องเจออเดย์ จากข้อมูลที่บันทึกไว้",
+  title: "BeeNoi — สถิติช่อง",
+  description: "รายงานผู้ติดตาม ผลตอบรับของคลิป และช่วงเวลาเผยแพร่ของแต่ละช่อง จากข้อมูลที่บันทึกไว้",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const channel = channelSlug((await cookies()).get(CHANNEL_COOKIE)?.value);
   return (
     <html
       lang="th"
@@ -39,7 +43,7 @@ export default function RootLayout({
       </head>
       <body className="min-h-full flex flex-col bg-background text-foreground">
         <a href="#main-content" className="skip-link">ข้ามไปยังเนื้อหา</a>
-        {children}
+        <ChannelProvider initial={channel} channels={readChannels()}>{children}</ChannelProvider>
       </body>
     </html>
   );

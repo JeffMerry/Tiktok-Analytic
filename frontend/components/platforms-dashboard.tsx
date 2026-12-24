@@ -6,14 +6,14 @@ import { PlatformsSync } from "@/components/platforms-sync";
 import { Sidebar } from "@/components/sidebar";
 import { Skeleton } from "@/components/skeleton";
 import { Topbar } from "@/components/topbar";
+import { channelQuery } from "@/lib/channel";
 import { API_BASE_URL } from "@/lib/config";
 import { type Overview, type OverviewRange, rangeQuery } from "@/lib/platforms";
-import { youtubeHandle } from "@/components/youtube-data-dashboard";
 
 const complete = (overview: Overview) => overview.accounts.every(item => Array.isArray(item.daily) && item.previous !== undefined && item.viewGains !== undefined && Array.isArray(item.topGainers)) && typeof overview.from === "string";
 
-async function readOverview(range: OverviewRange): Promise<Overview | null> {
-  const url = `${API_BASE_URL}/social/overview?${rangeQuery(range)}`;
+async function readOverview(range: OverviewRange, channel: string | null): Promise<Overview | null> {
+  const url = `${API_BASE_URL}/social/overview?${rangeQuery(range)}${channelQuery(channel, "&")}`;
   try {
     // Data changes once a day; a short cache keeps the page fast without hiding a fresh sync for long.
     let response = await fetch(url, { next: { revalidate: 300 } });
@@ -42,18 +42,17 @@ async function Figures({ data, platforms }: { data: Promise<Overview | null>; pl
   return <>
     {overview === null && <p role="alert" className="rounded-lg border border-border bg-card p-5 text-sm">โหลดข้อมูลภาพรวมไม่สำเร็จ ตรวจช่วงวันที่ที่เลือก (ไม่เกินวันนี้ และยาวไม่เกิน 366 วัน) แล้วลองใหม่</p>}
     {overview && overview.accounts.length === 0 && <p className="rounded-lg border border-border bg-card p-5 text-sm">ยังไม่มีบัญชีที่เปิดใช้งานในระบบ</p>}
-    {overview && overview.accounts.length > 0 && <PlatformsOverview overview={overview} initialPlatforms={platforms}
-      youtubeVideosHref={youtubeHandle() ? "/?platform=youtube" : undefined} />}
+    {overview && overview.accounts.length > 0 && <PlatformsOverview overview={overview} initialPlatforms={platforms} />}
     {targets.length > 0 && <PlatformsSync targets={targets} placement="status" />}
   </>;
 }
 
 /**
  * One page for every platform; the platform filter works on the loaded data without another request.
- * The frame of the page shows at once and the figures follow. A new period starts again from the skeleton.
+ * The frame of the page shows at once and the figures follow. A new period or channel starts again from the skeleton.
  */
-export function PlatformsDashboard({ range, platforms }: { range: OverviewRange; platforms: string[] | null }) {
-  const data = readOverview(range), key = rangeQuery(range);
+export function PlatformsDashboard({ channel, range, platforms }: { channel: string | null; range: OverviewRange; platforms: string[] | null }) {
+  const data = readOverview(range, channel), key = `${channel}-${rangeQuery(range)}`;
   return <div className="flex min-h-svh bg-background">
     <Sidebar />
     <div className="flex min-w-0 flex-1 flex-col">

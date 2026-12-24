@@ -15,9 +15,9 @@ type Post = {
 };
 type Page = { data: Post[]; pagination: { page: number; totalPages: number } };
 
-/** The handle shown on the YouTube tab. Server-only; the tab is hidden when it is not set. */
-export function youtubeHandle(env: NodeJS.ProcessEnv = process.env): string | null {
-  const handle = env.YOUTUBE_HANDLE?.trim().replace(/^@/, "").toLowerCase();
+/** The handle in the address, or YOUTUBE_HANDLE for older links that name none. Server-only. */
+export function youtubeHandle(asked: string | undefined, env: NodeJS.ProcessEnv = process.env): string | null {
+  const handle = (asked ?? env.YOUTUBE_HANDLE)?.trim().replace(/^@/, "").toLowerCase();
   return handle && /^[a-z0-9_.-]{3,100}$/.test(handle) ? handle : null;
 }
 
@@ -56,7 +56,7 @@ export async function YouTubeDataDashboard({ handle, page }: { handle: string; p
     read<{ data: Summary }>(encodeURIComponent(handle)).then(body => body.data).catch(() => null),
     read<Page>(`${encodeURIComponent(handle)}/posts?page=${page}`).catch(() => null),
   ]);
-  const pageHref = (value: number) => "/?platform=youtube&page=" + value;
+  const pageHref = (value: number) => `/?platform=youtube&handle=${encodeURIComponent(handle)}&page=${value}`;
   const stats = summary && [
     ["ผู้ติดตาม", summary.latest?.followers],
     ["ยอดวิวรวมของช่อง", summary.latest?.views],

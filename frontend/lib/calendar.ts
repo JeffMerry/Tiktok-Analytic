@@ -1,4 +1,5 @@
 import { API_BASE_URL } from "@/lib/config";
+import { channelQuery } from "@/lib/channel";
 import type { Metric } from "@/lib/metrics";
 
 export interface CalendarPost {
@@ -26,8 +27,8 @@ export interface CalendarData {
   followers: { platform: string; account_id: string | number; date: string; change: Metric }[];
 }
 
-export async function getCalendar(year: number, month: number, signal: AbortSignal): Promise<CalendarData> {
-  const response = await fetch(`${API_BASE_URL}/social/calendar?year=${year}&month=${month}`, { signal });
+export async function getCalendar(year: number, month: number, channel: string | null, signal: AbortSignal): Promise<CalendarData> {
+  const response = await fetch(`${API_BASE_URL}/social/calendar?year=${year}&month=${month}${channelQuery(channel, "&")}`, { signal });
   if (!response.ok) throw new Error(`Calendar API ${response.status}`);
   return (await response.json() as { data: CalendarData }).data;
 }

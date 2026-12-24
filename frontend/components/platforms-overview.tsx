@@ -246,7 +246,7 @@ function Change({ value }: { value: string | null }) {
   </span>;
 }
 
-export function PlatformsOverview({ overview, initialPlatforms, youtubeVideosHref }: { overview: Overview; initialPlatforms: string[] | null; youtubeVideosHref?: string }) {
+export function PlatformsOverview({ overview, initialPlatforms }: { overview: Overview; initialPlatforms: string[] | null }) {
   const available = PLATFORM_ORDER.filter(platform => overview.accounts.some(item => item.account.platform === platform));
   const [selected, setSelected] = useState<string[]>(() => {
     const chosen = available.filter(platform => initialPlatforms?.includes(platform));
@@ -528,8 +528,8 @@ export function PlatformsOverview({ overview, initialPlatforms, youtubeVideosHre
                     {item.account.display_name ?? item.account.handle} @{item.account.handle} ↗
                   </a>
                   {item.latest?.posts_count != null && <span className="text-xs text-muted-foreground">{formatMetric(item.latest.posts_count)} โพสต์</span>}
-                  {item.account.platform === "youtube" && youtubeVideosHref &&
-                    <Link href={youtubeVideosHref} className="ml-2 text-xs text-primary hover:underline">รายการวิดีโอ</Link>}
+                  {item.account.platform === "youtube" &&
+                    <Link href={`/?platform=youtube&handle=${encodeURIComponent(item.account.handle)}`} className="ml-2 text-xs text-primary hover:underline">รายการวิดีโอ</Link>}
                 </span>
               </span>
             </th>

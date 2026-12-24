@@ -2,6 +2,8 @@
 import { useEffect, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { API_BASE_URL } from "@/lib/config";
+import { useChannel } from "@/components/channel-switch";
+import { channelQuery } from "@/lib/channel";
 import { Skeleton } from "@/components/skeleton";
 import { PlatformIcon } from "@/components/platform-icon";
 import { PLATFORM_COLORS, PLATFORM_LABELS } from "@/lib/platforms";
@@ -53,6 +55,7 @@ function Cell({ account, now }: { account: CollectedAccount; now: Date }) {
 
 /** The sidebar footer: when the bee last went out, which platforms it reached, and when it goes next. */
 export function CollectionStatus() {
+  const channel = useChannel();
   const [collection, setCollection] = useState<Collection | null>(null);
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(() => new Date());
@@ -62,7 +65,7 @@ export function CollectionStatus() {
     const controller = new AbortController();
     const load = async () => {
       try {
-        const response = await fetch(`${API_BASE_URL}/social/collection`, { signal: controller.signal, cache: "no-store" });
+        const response = await fetch(`${API_BASE_URL}/social/collection${channelQuery(channel, "?")}`, { signal: controller.signal, cache: "no-store" });
         if (!response.ok) throw new Error(String(response.status));
         const body = await response.json() as { data: Collection };
         setCollection(body.data); setFailed(false); setNow(new Date());
@@ -71,7 +74,7 @@ export function CollectionStatus() {
     void load();
     const timer = window.setInterval(load, running ? 15_000 : 300_000);
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, [running]);
+  }, [running, channel]);
 
   if (failed && !collection) return <p title="อ่านสถานะการเก็บข้อมูลไม่สำเร็จ" className="text-xs leading-5 text-muted-foreground">
     <span className="rail:sr-only">อ่านสถานะการเก็บข้อมูลไม่สำเร็จ ตรวจว่า backend ทำงานอยู่</span>

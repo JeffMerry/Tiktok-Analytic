@@ -10,6 +10,7 @@ import { LoadError } from "@/components/load-error";
 import { PlatformFilter } from "@/components/platform-filter";
 import { PlatformIcon } from "@/components/platform-icon";
 import { Skeleton, SkeletonText } from "@/components/skeleton";
+import { useChannel } from "@/components/channel-switch";
 import { Topbar } from "@/components/topbar";
 import { type ClipFilters, type ClipPage, type ClipSort, formatTimes, getClips, type LibraryClip } from "@/lib/clips";
 import { formatCompactMetric, percentMetric } from "@/lib/metrics";
@@ -84,6 +85,7 @@ function OpenClip({ openedHereRef }: { openedHereRef: RefObject<boolean> }) {
 }
 
 export function ClipLibrary() {
+  const channel = useChannel();
   const [platforms, setPlatforms] = useState<string[] | null>(null);
   const [typed, setTyped] = useState("");
   const [search, setSearch] = useState("");
@@ -93,6 +95,9 @@ export function ClipLibrary() {
   const [wanted, setWanted] = useState(1);
   const [result, setResult] = useState<{ key: string; readAt: number; last: ClipPage; clips: LibraryClip[] } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  // Another channel may lack the chosen platforms or year.
+  const [filteredFor, setFilteredFor] = useState(channel);
+  if (filteredFor !== channel) { setFilteredFor(channel); setPlatforms(null); setPeriod(value => value.startsWith("y") ? "all" : value); setWanted(1); }
   const end = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const openedHereRef = useRef(false);
@@ -103,11 +108,11 @@ export function ClipLibrary() {
     return () => clearTimeout(timer);
   }, [typed, search]);
 
-  const key = JSON.stringify([platforms, search, period, sort]);
+  const key = JSON.stringify([channel, platforms, search, period, sort]);
   const request = `${key}-${wanted}-${attempt}`;
   useEffect(() => {
     const controller = new AbortController();
-    getClips({ platforms, search, sort, ...periodDates(period) }, wanted, controller.signal).then(page => {
+    getClips({ channel, platforms, search, sort, ...periodDates(period) }, wanted, controller.signal).then(page => {
       setFailed(null);
       setResult(before => {
         const kept = wanted > 1 && before?.key === key ? before.clips : [], seen = new Set(kept.map(clip => clip.id));
@@ -115,7 +120,7 @@ export function ClipLibrary() {
       });
     }).catch(() => { if (!controller.signal.aborted) setFailed(request); });
     return () => controller.abort();
-  }, [request, key, platforms, search, sort, period, wanted]);
+  }, [request, key, channel, platforms, search, sort, period, wanted]);
 
   const broken = failed === request, current = result?.key === key;
   const loading = !broken && (!current || result.last.page !== wanted);

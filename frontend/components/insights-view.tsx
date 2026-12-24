@@ -7,6 +7,7 @@ import { LoadError } from "@/components/load-error";
 import { PlatformFilter } from "@/components/platform-filter";
 import { PlatformIcon } from "@/components/platform-icon";
 import { Skeleton, SkeletonText } from "@/components/skeleton";
+import { useChannel } from "@/components/channel-switch";
 import { Topbar } from "@/components/topbar";
 import { type ClipBrief, type Dimension, getInsights, type InsightClip, type InsightGroup, type InsightsData, type RecentClip, type Spread } from "@/lib/insights";
 import { formatCompactMetric } from "@/lib/metrics";
@@ -214,18 +215,22 @@ function InsightsSkeleton() {
 }
 
 export function InsightsView() {
+  const channel = useChannel();
   const [platforms, setPlatforms] = useState<string[] | null>(null);
+  // Another channel may lack the chosen platforms.
+  const [filteredFor, setFilteredFor] = useState(channel);
+  if (filteredFor !== channel) { setFilteredFor(channel); setPlatforms(null); }
   const [attempt, setAttempt] = useState(0);
   const [data, setData] = useState<InsightsData | null>(null);
   const [settled, setSettled] = useState<{ key: string; failed: boolean } | null>(null);
-  const key = `${platforms?.join(",") ?? "all"}-${attempt}`;
+  const key = `${channel}-${platforms?.join(",") ?? "all"}-${attempt}`;
   useEffect(() => {
     const controller = new AbortController();
-    getInsights(platforms, controller.signal)
+    getInsights(platforms, channel, controller.signal)
       .then(next => { setData(next); setSettled({ key, failed: false }); })
       .catch(() => { if (!controller.signal.aborted) setSettled({ key, failed: true }); });
     return () => controller.abort();
-  }, [key, platforms]);
+  }, [key, platforms, channel]);
   const loading = settled?.key !== key, failed = !loading && settled.failed;
   const available = useMemo(() => PLATFORM_ORDER.filter(platform => !data || data.available.includes(platform)), [data]);
   const selected = available.filter(platform => !platforms || platforms.includes(platform));

@@ -8,6 +8,7 @@ import { LoadError } from "@/components/load-error";
 import { PlatformFilter } from "@/components/platform-filter";
 import { PlatformIcon } from "@/components/platform-icon";
 import { Skeleton, SkeletonText } from "@/components/skeleton";
+import { useChannel } from "@/components/channel-switch";
 import { Topbar } from "@/components/topbar";
 import { type CalendarClip, type CalendarData, type CalendarPost, type ClipViews, getCalendar } from "@/lib/calendar";
 import { formatCompactMetric, formatMetric, metricSign, percentMetric, safeChartNumber } from "@/lib/metrics";
@@ -193,6 +194,7 @@ type Loaded = { key: string; data: CalendarData | null };
 const onSelected = (clip: ClipViews, selected: string[]) => selected.some(platform => platform in clip.views);
 
 export function CalendarView({ today }: { today: string }) {
+  const channel = useChannel();
   const [todayYear, todayMonth, todayDay] = today.split("-").map(Number);
   const [mode, setMode] = useState<"month" | "year">("month");
   const [year, setYear] = useState(todayYear);
@@ -203,14 +205,14 @@ export function CalendarView({ today }: { today: string }) {
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
 
-  const key = `${year}-${month}-${attempt}`;
+  const key = `${channel}-${year}-${month}-${attempt}`;
   useEffect(() => {
     const controller = new AbortController();
-    getCalendar(year, month, controller.signal)
+    getCalendar(year, month, channel, controller.signal)
       .then(data => setLoaded({ key, data }))
       .catch(() => { if (!controller.signal.aborted) setLoaded({ key, data: null }); });
     return () => controller.abort();
-  }, [key, year, month]);
+  }, [key, year, month, channel]);
   const loading = loaded?.key !== key;
   const data = loading ? null : loaded.data;
   const failed = !loading && data === null;

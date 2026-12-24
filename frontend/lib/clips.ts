@@ -16,7 +16,7 @@ export interface LibraryClip {
   id: string; published_at: string; caption: string | null; duration_sec: number | null; covers: string[];
   views: Metric; likes: Metric; comments: Metric; shares: Metric; ratio: number | null; posts: ClipPost[];
 }
-export interface ClipFilters { platforms: string[] | null; search: string; from: string | null; to: string | null; sort: ClipSort }
+export interface ClipFilters { channel: string | null; platforms: string[] | null; search: string; from: string | null; to: string | null; sort: ClipSort }
 export interface ClipPage {
   available: string[]; platforms: string[]; /** Years with clips, newest first. */ years: number[];
   total: number; page: number; pages: number; clips: LibraryClip[];
@@ -24,6 +24,7 @@ export interface ClipPage {
 
 export async function getClips(filters: ClipFilters, page: number, signal: AbortSignal): Promise<ClipPage> {
   const params = new URLSearchParams({ sort: filters.sort, page: String(page) });
+  if (filters.channel) params.set("creator", filters.channel);
   if (filters.platforms) params.set("platforms", filters.platforms.join(","));
   if (filters.search) params.set("search", filters.search);
   if (filters.from) params.set("from", filters.from);
