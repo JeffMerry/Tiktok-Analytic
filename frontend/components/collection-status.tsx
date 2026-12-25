@@ -29,9 +29,9 @@ export function when(value: string, now: Date) {
  * A honeycomb cell for one platform: filled with the platform's colour once it was collected in the last day, half-filled
  * and pulsing while the bee is collecting, an empty outline otherwise. With a logo inside, it names the platform too.
  */
-export function HoneyCell({ platform, fresh, running, size = "sm" }: { platform: string; fresh: boolean; running: boolean; size?: "sm" | "lg" }) {
+export function HoneyCell({ platform, fresh, running, size = "sm" }: { platform: string; fresh: boolean; running: boolean; size?: "xs" | "sm" | "lg" }) {
   const colour = PLATFORM_COLORS[platform] ?? "var(--honey)";
-  return <span aria-hidden="true" className={`relative inline-flex shrink-0 items-center justify-center ${size === "lg" ? "h-11 w-[38px]" : "h-8 w-7"}`}>
+  return <span aria-hidden="true" className={`relative inline-flex shrink-0 items-center justify-center ${{ xs: "h-4 w-3.5", sm: "h-8 w-7", lg: "h-11 w-[38px]" }[size]}`}>
     <svg viewBox="0 0 28 32" className={`absolute inset-0 h-full w-full ${running ? "motion-safe:animate-pulse" : ""}`}>
       <path d="M14 1.5 26.5 8.75v14.5L14 30.5 1.5 23.25V8.75Z" strokeWidth="2" strokeLinejoin="round"
         fill={fresh || running ? colour : "transparent"} fillOpacity={running && !fresh ? 0.35 : 1}
@@ -49,7 +49,7 @@ function Cell({ account, now }: { account: CollectedAccount; now: Date }) {
     : account.latest_status === "failed" ? "รอบล่าสุดเก็บไม่สำเร็จ" : "ยังไม่ได้เก็บในวันนี้";
   return <li title={`${label}: ${state}`} className="flex list-none">
     <span className="sr-only">{label}: {state}</span>
-    <HoneyCell platform={account.platform} fresh={fresh} running={account.running} />
+    <HoneyCell size="xs" platform={account.platform} fresh={fresh} running={account.running} />
   </li>;
 }
 
@@ -80,25 +80,25 @@ export function CollectionStatus() {
     <span className="rail:sr-only">อ่านสถานะการเก็บข้อมูลไม่สำเร็จ ตรวจว่า backend ทำงานอยู่</span>
     <TriangleAlert size={18} aria-hidden="true" className="mx-auto hidden text-warning rail:block" />
   </p>;
-  if (!collection) return <div className="space-y-3 rail:space-y-0">
+  if (!collection) return <div className="space-y-2 rail:space-y-0">
     <p role="status" className="sr-only">กำลังอ่านสถานะการเก็บข้อมูล…</p>
-    <div className="space-y-2 rail:hidden"><Skeleton className="h-3 w-24" /><Skeleton className="h-4 w-32" /></div>
-    <div className="flex gap-1 rail:flex-col rail:items-center">{[0, 1, 2, 3].map(index => <Skeleton key={index} className="h-7 w-6" />)}</div>
-    <Skeleton className="h-3 w-36 rail:hidden" />
+    <div className="flex gap-1 rail:flex-col rail:items-center">{[0, 1, 2, 3].map(index => <Skeleton key={index} className="h-4 w-3.5" />)}</div>
+    <div className="space-y-2 pt-1 rail:hidden"><Skeleton className="h-3 w-36" /><Skeleton className="h-3 w-32" /></div>
   </div>;
 
   const accounts = collection.accounts;
   const latest = accounts.map(account => account.last_success_at).filter((value): value is string => !!value).sort().at(-1);
   const fresh = accounts.filter(account => account.last_success_at && now.getTime() - Date.parse(account.last_success_at) < FRESH_HOURS * 3600_000).length;
-  return <section aria-label="การเก็บข้อมูล" className="space-y-3 rail:space-y-0">
-    <div className="rail:sr-only">
-      <p className="text-xs text-muted-foreground">{running ? "ผึ้งกำลังออกเก็บข้อมูล" : "เก็บข้อมูลล่าสุด"}</p>
-      {!running && <p className="text-sm font-semibold text-foreground">{latest ? when(latest, now) : "ยังไม่เคยเก็บ"}</p>}
+  const complete = fresh === accounts.length;
+  // Quiet while all is well; amber text only when a platform was missed.
+  return <section aria-label="การเก็บข้อมูล" className="text-xs leading-5 text-muted-foreground">
+    <ul aria-label="แต่ละแพลตฟอร์ม" className="flex gap-1 rail:flex-col rail:items-center">{accounts.map(account => <Cell key={`${account.platform}/${account.handle}`} account={account} now={now} />)}</ul>
+    <div className="mt-2 rail:sr-only">
+      {running ? <p className="text-foreground">ผึ้งกำลังเก็บข้อมูล…</p>
+        : !latest ? <p>ยังไม่เคยเก็บข้อมูล</p>
+          : complete ? <p>เก็บครบเมื่อ <span className="font-medium text-foreground">{when(latest, now)}</span></p>
+            : <p className="font-medium text-warning">เก็บได้ {fresh} จาก {accounts.length} แพลตฟอร์ม</p>}
+      {collection.nextRunAt && <p>รอบถัดไป {when(collection.nextRunAt, now)}</p>}
     </div>
-    <div className="flex items-center gap-3 rail:justify-center">
-      <ul aria-label="แต่ละแพลตฟอร์ม" className="flex -space-x-0.5 rail:flex-col rail:space-x-0">{accounts.map(account => <Cell key={`${account.platform}/${account.handle}`} account={account} now={now} />)}</ul>
-      <p className="text-xs leading-4 text-muted-foreground rail:sr-only">{fresh === accounts.length ? `ครบ ${accounts.length} แพลตฟอร์ม` : `ได้ ${fresh} จาก ${accounts.length}`}</p>
-    </div>
-    {collection.nextRunAt && <p className="text-xs text-muted-foreground rail:sr-only">รอบถัดไป <span className="text-foreground">{when(collection.nextRunAt, now)}</span></p>}
   </section>;
 }

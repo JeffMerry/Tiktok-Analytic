@@ -88,9 +88,19 @@
 .metric-strip { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); border: 1px solid var(--border); border-radius: 20px; background: var(--card); overflow: hidden; }
 .metric-cell + .metric-cell { border-left: 1px solid var(--border); }
 .recharts-wrapper { font-family: var(--font-body), sans-serif; }
-.page-title { font-size: 1.375rem; font-weight: 700; line-height: 1.4; letter-spacing: -.02em; text-wrap: balance; }
-html { scroll-padding-block: 1rem 6rem; }
-@media (min-width: 640px) { .page-title { font-size: 1.5rem; } }
+.page-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.125rem; font-weight: 700; line-height: 1.4; letter-spacing: -.02em; }
+/* Clears the sticky header above and the phone menu below. */
+html { scroll-padding-block: 5rem 6rem; }
+@media (max-width: 359px) { .page-title { font-size: 1rem; } }
+@media (min-width: 640px) { .page-title { font-size: 1.25rem; } }
+.honeycomb { clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+/* A control in the page header: a filled surface, so the row stays free of outlines. */
+.header-control { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; border-radius: 12px; background: var(--card); padding: 0 12px; font-size: 14px; font-weight: 600; transition: background-color 150ms; }
+.header-control:hover, .header-control[aria-expanded="true"] { background: var(--secondary); }
+@media (min-width: 640px) { .header-control { padding: 0 14px; } }
+/* While the sidebar is collapsed, a label becomes a tooltip beside its icon. */
+html[data-sidebar="collapsed"] .rail-tooltip { pointer-events: none; position: absolute; left: 100%; z-index: 50; margin-left: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--popover); padding: 6px 12px; white-space: nowrap; color: var(--foreground); font-weight: 500; opacity: 0; box-shadow: 0 8px 24px rgb(0 0 0 / .3); }
+html[data-sidebar="collapsed"] .group:is(:hover, :focus-visible) > .rail-tooltip { opacity: 1; }
 .calendar-control { display: inline-flex; min-height: 44px; min-width: 44px; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 12px; font-size: 14px; color: var(--muted-foreground); transition: background-color 150ms, color 150ms; }
 .calendar-control:hover { background: var(--muted); color: var(--foreground); }
 /* A choice between views, marked like the active menu item: a dark surface with a honey bar. State comes from aria-pressed. */

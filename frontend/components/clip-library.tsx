@@ -141,8 +141,8 @@ export function ClipLibrary() {
   const clear = () => change(() => { setTyped(""); setSearch(""); setPeriod("all"); });
 
   return <div className="flex min-w-0 flex-1 flex-col">
-    <Topbar rightContent={<PlatformFilter rightFrom="sm" available={[...available]} selected={selected} onChange={next => change(() => setPlatforms(next.length === available.length ? null : next))} />}>
-      <h1 className="page-title max-sm:w-[calc(100vw-2rem)]">Videos</h1>
+    <Topbar rightContent={<PlatformFilter rightFrom="always" available={[...available]} selected={selected} onChange={next => change(() => setPlatforms(next.length === available.length ? null : next))} />}>
+      <h1 className="page-title">Videos</h1>
     </Topbar>
     <main id="main-content" tabIndex={-1} className="flex-1 px-4 py-7 pb-24 sm:px-6 lg:px-10 lg:pb-8">
       <div className="flex flex-wrap items-center gap-3">

@@ -3,6 +3,7 @@
 import { createContext, Suspense, use, useState } from "react";
 import { useRouter } from "next/navigation";
 import { type Channel, rememberChannel } from "@/lib/channel";
+import { cn } from "@/lib/utils";
 
 const ChannelContext = createContext<{ slug: string | null; choose: (slug: string) => void; channels: Promise<Channel[]> } | null>(null);
 
@@ -32,29 +33,36 @@ export function ChannelProvider({ initial, channels, children }: { initial: stri
   return <ChannelContext value={{ slug, choose, channels }}>{children}</ChannelContext>;
 }
 
-function Avatar({ channel }: { channel: Channel }) {
+/** A channel's portrait in a honeycomb cell. The honey rim marks the chosen one, like every other selection. */
+function ChannelCell({ channel, chosen }: { channel: Channel; chosen: boolean }) {
   const [failed, setFailed] = useState(false);
-  return <span aria-hidden="true" className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-secondary text-xs font-semibold">
-    {channel.avatar_url && !failed /* eslint-disable-next-line @next/next/no-img-element */
-      ? <img src={channel.avatar_url} alt="" width={28} height={28} referrerPolicy="no-referrer" onError={() => setFailed(true)} className="h-full w-full object-cover" />
-      : channel.name.charAt(0)}
+  return <span aria-hidden="true" className={cn("honeycomb flex h-10 w-[35px] shrink-0 items-center justify-center transition-colors", chosen ? "bg-honey" : "bg-input")}>
+    <span className={cn("honeycomb flex h-9 w-[31px] items-center justify-center overflow-hidden bg-secondary text-sm font-semibold transition-opacity", !chosen && "opacity-70 group-hover:opacity-100")}>
+      {channel.avatar_url && !failed /* eslint-disable-next-line @next/next/no-img-element */
+        ? <img src={channel.avatar_url} alt="" width={36} height={36} referrerPolicy="no-referrer" onError={() => setFailed(true)} className="h-full w-full object-cover" />
+        : channel.name.charAt(0)}
+    </span>
   </span>;
 }
 
-function Buttons() {
+function Channels({ placement }: { placement: "sidebar" | "header" }) {
   const { slug, choose, channels } = useChannels();
   const all = use(channels);
   if (all.length < 2) return null;
   const current = all.find(channel => channel.slug === slug) ?? all[0];
-  return <div role="group" aria-label="เลือกช่อง" className="flex max-w-full flex-wrap rounded-3xl border border-border bg-card p-1 max-sm:w-full">
+  const sidebar = placement === "sidebar";
+  return <div role="group" aria-label="เลือกช่อง" className={sidebar ? "mb-5 space-y-1" : "-ml-1 flex shrink-0 lg:hidden"}>
     {all.map(channel => <button key={channel.slug} type="button" aria-pressed={channel === current} onClick={() => { if (channel !== current) choose(channel.slug); }}
-      className="honey-tab inline-flex min-w-0 items-center justify-center gap-2 max-sm:flex-1 max-sm:px-2">
-      <Avatar channel={channel} /><span className="min-w-0 truncate">{channel.name}</span>
+      className={cn("group relative flex items-center rounded-xl transition-colors", sidebar
+        ? "min-h-[52px] w-full gap-3 px-3 text-left text-sm hover:bg-card/60 rail:mx-auto rail:w-12 rail:justify-center rail:px-0" : "h-11 w-11 justify-center",
+        channel === current ? "font-semibold text-foreground" : "font-medium text-muted-foreground hover:text-foreground")}>
+      <ChannelCell channel={channel} chosen={channel === current} />
+      <span className={sidebar ? "min-w-0 truncate rail-tooltip" : "sr-only"}>{channel.name}</span>
     </button>)}
   </div>;
 }
 
-/** Switches every page between channels. Hidden while there is only one. */
-export function ChannelSwitch() {
-  return <Suspense><Buttons /></Suspense>;
+/** Switches every page between channels: a list in the sidebar, portraits in the header where there is no sidebar. Hidden while there is only one. */
+export function ChannelSwitch({ placement }: { placement: "sidebar" | "header" }) {
+  return <Suspense><Channels placement={placement} /></Suspense>;
 }

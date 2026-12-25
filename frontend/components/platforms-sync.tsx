@@ -87,10 +87,10 @@ function SyncButton({ targets }: { targets: SyncTarget[] }) {
   };
 
   const working = busy || running;
-  return <div className="flex items-center gap-2">
-    {notice && <p role="status" className="hidden max-w-56 text-xs text-warning sm:block">{notice}</p>}
+  return <div className="relative">
+    {notice && <p role="status" className="absolute top-full right-0 mt-2 w-60 rounded-xl border border-border bg-popover p-3 text-xs leading-5 text-warning shadow-xl shadow-black/30">{notice}</p>}
     <button type="button" disabled={working} aria-label={done ? "เริ่มเก็บข้อมูลแล้ว" : working ? "ผึ้งกำลังเก็บข้อมูล" : "เก็บข้อมูลทุกบัญชีตอนนี้"} onClick={() => token.current ? void start() : setAsking(true)}
-      className="inline-flex min-h-11 items-center gap-2 rounded-full border border-border px-3 sm:px-4 text-sm font-medium hover:bg-secondary disabled:opacity-60">
+      className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-xl text-sm font-medium text-muted-foreground transition-colors hover:bg-card hover:text-foreground disabled:opacity-60 sm:px-3.5">
       {done ? <Check size={15} /> : <RotateCw size={15} className={working ? "animate-spin" : ""} />}
       <span className="hidden sm:inline">{done ? "เริ่มเก็บข้อมูลแล้ว" : working ? "กำลังเก็บข้อมูล…" : "เก็บข้อมูลตอนนี้"}</span>
     </button>

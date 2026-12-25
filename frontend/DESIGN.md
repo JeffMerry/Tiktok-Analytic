@@ -121,3 +121,11 @@ Production verification passed: lint, TypeScript, build, keyboard skip navigatio
 ## Approved typography update
 
 Use Anuphan as the global text and heading family, including the sidebar wordmark, with its variable font loaded through next/font. Keep Manrope on KPI values and numeric display elements. Preserve the current dark palette and spacing. ESLint, TypeScript and production build passed; browser checks confirmed the two font families, unchanged dark canvas, and readable expanded captions without horizontal overflow at 390 px.
+
+## Navigation and header — 25 December 2026
+
+The channel applies to every page, so it is chosen in the sidebar, above the menu; phones, which have no sidebar, show the same portraits at the left of the header. Portraits sit in honeycomb cells and a honey rim marks the chosen one.
+
+The header is one 64 px row that stays in view. It holds the page title and the page's own control (period or platform filter) and never wraps: phones shorten the period to its length and the filter to its logos. Sidebar and header share the canvas colour; controls are filled surfaces (`.header-control`), without outlines. The active menu item is a filled surface with a honey icon.
+
+The collection status at the foot of the sidebar stays small while all platforms are collected and turns amber only when one was missed.

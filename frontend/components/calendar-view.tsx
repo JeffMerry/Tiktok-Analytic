@@ -259,9 +259,8 @@ export function CalendarView({ today }: { today: string }) {
   const unit = mode === "year" ? "ปี" : "เดือน";
 
   return <div className="flex min-w-0 flex-1 flex-col">
-    <Topbar rightContent={<PlatformFilter rightFrom="sm" available={[...available]} selected={selected} onChange={setPlatforms} />}>
-      {/* Full width on phones keeps the filter on its own row, where its menu fits the screen. */}
-      <h1 className="page-title max-sm:w-[calc(100vw-2rem)]">Calendar</h1>
+    <Topbar rightContent={<PlatformFilter rightFrom="always" available={[...available]} selected={selected} onChange={setPlatforms} />}>
+      <h1 className="page-title">Calendar</h1>
     </Topbar>
     <main id="main-content" tabIndex={-1} className={`grid flex-1 content-start gap-6 px-4 py-7 pb-24 sm:px-6 lg:px-10 lg:pb-8 ${mode === "month" ? "min-[1400px]:grid-cols-[minmax(0,1fr)_340px]" : ""}`}>
       <section aria-label="ปฏิทินคลิป" className="min-w-0 self-start rounded-3xl border border-border bg-card p-3 sm:p-6">

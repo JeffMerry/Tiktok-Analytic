@@ -55,10 +55,12 @@ export function DateRangePicker({ range }: { range: OverviewRange }) {
     <button ref={trigger} type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => {
       if (!open) { setStart(shownFrom); setEnd(shownTo); }
       setOpen(value => !value);
-    }} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-border px-3 text-sm font-semibold hover:border-input sm:px-4">
+    }} className="header-control">
       <CalendarDays size={16} aria-hidden="true" className="text-muted-foreground" />
       <span className="sr-only">ช่วงวันที่: </span>
-      <span className="tabular-nums">{thaiDate(shownFrom, !sameYear)} – {thaiDate(shownTo, true)}</span>
+      <span className="tabular-nums max-sm:sr-only">{thaiDate(shownFrom, !sameYear)} – {thaiDate(shownTo, true)}</span>
+      {/* Phones have room for the length only; the dates are in the panel. */}
+      <span aria-hidden="true" className="tabular-nums sm:hidden">{length(shownFrom, shownTo)} วัน</span>
     </button>
     {open && <div role="dialog" aria-label="เลือกช่วงวันที่"
       className="absolute right-0 z-40 mt-2 w-[min(20rem,calc(100vw-2rem))] rounded-2xl border border-border bg-popover p-4 shadow-xl shadow-black/30">

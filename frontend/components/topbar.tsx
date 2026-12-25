@@ -1,8 +1,11 @@
 import { ReactNode } from "react";
 import { ChannelSwitch } from "@/components/channel-switch";
+
+/** One row that stays in view, so the channel (on phones), the page and its period or filter can always be read and changed. */
 export function Topbar({ children, rightContent }: { children: ReactNode; rightContent?: ReactNode }) {
-  return <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-card/60 lg:bg-card px-4 py-6 sm:px-6 lg:min-h-[92px] lg:py-4 lg:px-10">
-    <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-3 max-sm:w-full">{children}<ChannelSwitch /></div>
-    {rightContent && <div className="flex items-center gap-3">{rightContent}</div>}
+  // Above the phone menu (z-40), because the header's menus and the admin dialog open from inside it.
+  return <header className="sticky top-0 z-[45] flex h-16 items-center justify-between gap-2 border-b border-border/60 bg-background px-4 sm:gap-4 sm:px-6 lg:px-10">
+    <div className="flex min-w-0 items-center gap-2"><ChannelSwitch placement="header" />{children}</div>
+    {rightContent && <div className="flex shrink-0 items-center">{rightContent}</div>}
   </header>;
 }

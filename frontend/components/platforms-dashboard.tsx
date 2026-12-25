@@ -56,9 +56,9 @@ export function PlatformsDashboard({ channel, range, platforms }: { channel: str
   return <div className="flex min-h-svh bg-background">
     <Sidebar />
     <div className="flex min-w-0 flex-1 flex-col">
-      <Topbar rightContent={<div className="flex items-center gap-2">
+      <Topbar rightContent={<div className="flex items-center gap-1">
+        <Suspense key={key} fallback={<Skeleton className="h-11 w-11 rounded-xl sm:w-36" />}><CollectButton data={data} /></Suspense>
         <DateRangePicker range={range} />
-        <Suspense key={key} fallback={<Skeleton className="h-11 w-11 rounded-full sm:w-36" />}><CollectButton data={data} /></Suspense>
       </div>}>
         <h1 className="page-title">Overview</h1>
       </Topbar>
