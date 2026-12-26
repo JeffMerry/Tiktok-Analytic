@@ -6,16 +6,24 @@
 
 ต้องมีกุญแจจากผู้ดูแล BeeNoi ก่อน
 
-1. เปิดไฟล์ `config.toml` ในโฟลเดอร์ `.codex` ของผู้ใช้ (Windows: `%USERPROFILE%\.codex\config.toml`, macOS: `~/.codex/config.toml`) ถ้ายังไม่มีให้สร้างใหม่
-2. เพิ่มท้ายไฟล์ แล้วแทน `ใส่กุญแจตรงนี้` ด้วยกุญแจ
+1. เปิดแอป ChatGPT ไปที่ **Settings > MCP servers > Add server**
+2. กรอกตามนี้ ช่องอื่นเว้นว่าง
 
-   ```toml
-   [mcp_servers.beenoi]
-   url = "https://tiktok-analytic.duckdns.org/api/mcp"
-   http_headers = { "Authorization" = "Bearer ใส่กุญแจตรงนี้" }
-   ```
+   | ช่อง | ใส่ |
+   |---|---|
+   | Name | `beenoi` |
+   | Type | `Streamable HTTP` |
+   | URL | `https://tiktok-analytic.duckdns.org/api/mcp` |
+   | Headers: Key | `Authorization` |
+   | Headers: Value | `Bearer ` ตามด้วยกุญแจ เช่น `Bearer abc123...` |
 
-3. ปิดแล้วเปิดแอปใหม่ ดูที่ Settings > MCP servers ว่ามี `beenoi`
+3. บันทึก แล้วปิดและเปิดแอปใหม่
+4. เลือก **Codex** ในแถบด้านซ้าย เปิดแชตใหม่ แล้วลองคำถามด้านล่าง
+
+ถ้าต่อไม่ได้ ให้ดูสองจุดนี้ก่อน
+
+- ช่อง Value ต้องมีคำว่า `Bearer` และเว้นวรรคหนึ่งครั้งก่อนกุญแจ
+- ช่อง **Bearer token env var** ต้องว่าง เพราะรับชื่อตัวแปรในเครื่อง ไม่ใช่กุญแจ
 
 กุญแจเปรียบเหมือนรหัสผ่าน อย่าส่งต่อหรือวางในแชต
 
