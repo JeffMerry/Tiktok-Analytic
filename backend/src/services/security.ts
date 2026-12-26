@@ -6,6 +6,8 @@ import db from '../config/db';
 export interface SecurityConfig {
     syncToken: string;
     cronToken: string;
+    /** Lets an AI assistant read the reports through /api/mcp; empty turns that endpoint off. */
+    mcpToken: string;
     allowedOrigins: string[];
     trustProxyHops: number;
     syncLimit: number;
@@ -25,7 +27,7 @@ export function readSecurityConfig(env: NodeJS.ProcessEnv = process.env): Securi
         return url.origin;
     });
     return {
-        syncToken: env.SYNC_API_TOKEN || '', cronToken: env.CRON_API_TOKEN || '', allowedOrigins,
+        syncToken: env.SYNC_API_TOKEN || '', cronToken: env.CRON_API_TOKEN || '', mcpToken: env.MCP_READ_TOKEN || '', allowedOrigins,
         trustProxyHops: integer('TRUST_PROXY_HOPS', 0, 2),
         syncLimit: integer('SYNC_RATE_LIMIT_PER_HOUR', 16, 60),
         backfillLimit: integer('BACKFILL_RATE_LIMIT_PER_HOUR', 2, 20),

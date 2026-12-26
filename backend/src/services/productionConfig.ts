@@ -28,6 +28,8 @@ export function validateProductionConfig(env: NodeJS.ProcessEnv = process.env) {
     const validToken = (token: string) => token.length >= 32 && token.length <= 256 && !/\s/.test(token) && !/replace|your[_-]|change[_-]me|placeholder/i.test(token);
     if (!validToken(config.syncToken)) throw new Error('SYNC_API_TOKEN must be a private random token of at least 32 characters');
     if (sync.schedulerMode === 'external' && (!validToken(config.cronToken) || config.cronToken === config.syncToken)) throw new Error('External scheduling requires a distinct CRON_API_TOKEN');
+    // Optional: without it AI assistants cannot connect. It is handed to other people, so it must never open the admin routes.
+    if (config.mcpToken && (!validToken(config.mcpToken) || [config.syncToken, config.cronToken].includes(config.mcpToken))) throw new Error('MCP_READ_TOKEN must be a distinct private random token of at least 32 characters');
     if (config.syncLimit < 1 || config.backfillLimit < 1 || config.cronLimit < 1) throw new Error('Production rate limits must be positive');
     const api = productionUrl(env.PUBLIC_API_URL, 'PUBLIC_API_URL');
     if (api.pathname !== '/api' && api.pathname !== '/api/') throw new Error('PUBLIC_API_URL must end in /api');

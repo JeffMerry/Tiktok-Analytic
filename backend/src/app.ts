@@ -5,9 +5,10 @@ import db, { type Database } from './config/db';
 import { createAnalyticsRouter } from './routes/analytics';
 import { createSyncRouter, type PlatformSyncs } from './routes/sync';
 import { createSocialRouter } from './routes/social';
+import { createMcpRouter } from './routes/mcp';
 import { startCronJobs } from './services/scheduler';
 import { checkSyncSchema } from './checkSyncSchema';
-import { RateLimiter, rateGuard, readSecurityConfig, type SecurityConfig } from './services/security';
+import { RateLimiter, rateGuard, readSecurityConfig, requireToken, type SecurityConfig } from './services/security';
 import { validateProductionConfig } from './services/productionConfig';
 import type { SyncService } from './services/syncService';
 
@@ -27,6 +28,7 @@ export function createApplication(database: Database, sync: Pick<SyncService, 's
     application.use('/api/analytics', createAnalyticsRouter(query, { limiter, cacheMaxAgeSeconds: 86400 }));
     application.use('/api/social', rateGuard(limiter, 'analytics-read', 180));
     application.use('/api/social', createSocialRouter(query));
+    application.use('/api/mcp', rateGuard(limiter, 'mcp', 60), requireToken(security.mcpToken), createMcpRouter());
     application.use('/api', createSyncRouter(sync, security, limiter, platforms));
     application.get('/health', async (_req, res) => {
         res.setHeader('Cache-Control', 'no-store');

@@ -19,6 +19,11 @@ test('preflight keeps schema and checksum validation on an injected local databa
   await assert.rejects(productionPreflight(env,f.query),/Production migration missing or changed/);
  }finally{await f.pg.close();}
 });
+test('the assistant key is optional, but never weak or the admin one',()=>{
+ const key='reader-0123456789-abcdefghijklmnopqrstuvwxyz';
+ assert.doesNotThrow(()=>validateProductionConfig({...env,MCP_READ_TOKEN:key}));
+ for(const bad of ['short',env.SYNC_API_TOKEN])assert.throws(()=>validateProductionConfig({...env,MCP_READ_TOKEN:bad}),/MCP_READ_TOKEN/);
+});
 test('production configuration rejects a weak admin token before queries',async()=>{
  let calls=0;
  assert.throws(()=>validateProductionConfig({...env,SYNC_API_TOKEN:'short'}),/SYNC_API_TOKEN/);
