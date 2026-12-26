@@ -30,9 +30,10 @@ if git diff --quiet "$old" "$sha" -- backend && [ "${FORCE:-0}" != 1 ]; then
   exit 0
 fi
 
-cd backend
+# Before entering backend/: git reads these paths from the current directory.
 deps_changed=0
 git diff --quiet "$old" "$sha" -- backend/package.json backend/package-lock.json || deps_changed=1
+cd backend
 
 restore() {
   echo "Deploy failed; restoring ${old:0:7}." >&2
